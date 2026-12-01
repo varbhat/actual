@@ -72,7 +72,7 @@ jobs:
               repo: context.repo.repo,
               log: message => core.info(message),
               // Jobs that upload the stats artifacts downloaded below; the
-              // rest of the build (e.g. the macOS mobile job) can lag or fail
+              // rest of the build (e.g. the server job) can lag or fail
               // without affecting the comparison.
               requiredJobs: ['web', 'api', 'cli', 'crdt'],
             };
@@ -172,12 +172,12 @@ jobs:
       - name: Generate combined bundle stats comment
         run: |
           node packages/ci-actions/bin/bundle-stats-comment.mjs \
-            --base desktop-client=./base/web-stats.json \
+            --base web=./base/web-stats.json \
             --base loot-core=./base/loot-core-stats.json \
             --base api=./base/api-stats.json \
             --base cli=./base/cli-stats.json \
             --base crdt=./base/crdt-stats.json \
-            --head desktop-client=./head/web-stats.json \
+            --head web=./head/web-stats.json \
             --head loot-core=./head/loot-core-stats.json \
             --head api=./head/api-stats.json \
             --head cli=./head/cli-stats.json \

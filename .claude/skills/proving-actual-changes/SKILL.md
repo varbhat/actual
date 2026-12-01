@@ -11,14 +11,15 @@ Proof is the change working in a real browser: **a before AND an after screensho
 
 ## 1. Capture "before"
 
-"Before" is the app without your change. The quickest source is the nightly build of `master` at `https://edge.actualbudget.org`:
+"Before" is the app without your change, run from the merge base. (`https://edge.actualbudget.org` serves upstream Actual's previous web client, not `packages/web-next`, so it is not a valid "before" for web client changes.)
 
 ```bash
 PROOF=~/Downloads/pr-proof-$( (git branch --show-current | grep . || git rev-parse --short HEAD) | tr '/' '-')
 mkdir -p "$PROOF"
 echo "$PROOF"   # reuse this literal path if your shell does not keep variables
 
-playwright-cli open https://edge.actualbudget.org
+# With the merge base checked out and `yarn start` running (see below):
+playwright-cli open <printed-url>
 playwright-cli resize 1280 800
 # First run: click "Don't use a server", then "View demo" (see AGENTS.md
 # "Testing and previewing the app"). Navigate to the screen your change touches.
@@ -27,7 +28,7 @@ playwright-cli screenshot --filename="$PROOF/before.png"
 
 Keep the proof folder outside the repository so the files are never committed.
 
-Edge is the last nightly build of `master`. If your base differs (a stacked PR, or newer `master` commits), capture "before" from the merge base: commit your work, run `git switch --detach "$(git merge-base HEAD <base-branch>)"`, start the app as in step 2 and save `"$PROOF/before.png"`. Stop that server, then run `git checkout -` to return to where you were (`git switch -` fails if you started on a detached HEAD) and capture "after" from there.
+To check out the merge base: commit your work, run `git switch --detach "$(git merge-base HEAD <base-branch>)"`, start the app as in step 2 and save `"$PROOF/before.png"`. Stop that server, then run `git checkout -` to return to where you were (`git switch -` fails if you started on a detached HEAD) and capture "after" from there.
 
 For a brand-new feature there is no "before" state to show. Use two screenshots of the new flow (for example the entry point and the result), or a video. To point out the new UI in a screenshot, see "Highlighting elements in screenshots" in `.claude/skills/review-actual-pr/SKILL.md`.
 

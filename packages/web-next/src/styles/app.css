@@ -1,0 +1,257 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/figtree';
+@import '@fontsource/redacted-script';
+
+/* Theme tokens, sampled from the YNAB recordings in design-reference/ynab.
+   Light values live in @theme; dark overrides are below. Components use only
+   these tokens (bg-shell, text-ink, bg-funded-bg, …), never raw colours. */
+@theme {
+  --font-sans: 'Figtree Variable', ui-sans-serif, system-ui, sans-serif;
+
+  /* Sidebar ("shell") */
+  --color-shell: #1c1f58;
+  --color-shell-hover: #2b2e6b;
+  --color-shell-active: #5d60b4;
+  --color-shell-button: #3e4071;
+  --color-shell-text: #f1f1fb;
+  --color-shell-muted: #b4b6dc;
+
+  /* Surfaces & text */
+  --color-canvas: #ffffff;
+  --color-surface: #f6f4ef;
+  --color-surface-2: #efece4;
+  /* Selected segment / raised control on a surface-2 track. */
+  --color-raised: #ffffff;
+  /* Raised card on the band (mobile cards). */
+  --color-card: #ffffff;
+  /* Switch thumb: light on any track, in both themes. */
+  --color-thumb: #ffffff;
+  --color-band: #f8f6f2;
+  --color-line: #e8e4da;
+  --color-line-strong: #d6d2c6;
+  --color-ink: #191818;
+  --color-ink-muted: #5d5b57;
+  --color-ink-faint: #9a978f;
+  --color-row-selected: #e6e7ff;
+
+  /* Accent */
+  --color-primary: #545bfe;
+  --color-primary-hover: #444be8;
+  --color-primary-soft: #e8e9ff;
+  --color-primary-soft-hover: #d9dbff;
+  --color-danger: #bf2e3b;
+  --color-success: #3d7d0f;
+  --color-danger-soft: #fde7e5;
+  --color-danger-soft-hover: #fbd6d2;
+  /* Plain warning text (the -ink tokens are only for text on their pills). */
+  --color-warning: #8a5a00;
+  /* Modal / command bar backdrop. */
+  --color-scrim: rgb(13 14 36 / 0.4);
+
+  /* To Budget card */
+  --color-rta: #c2f680;
+  --color-rta-ink: #1c2b0a;
+  --color-rta-button: #508316;
+  --color-rta-button-ink: #ffffff;
+  --color-rta-zero: #ece7da;
+  --color-rta-negative: #faada5;
+
+  /* Balance pills / progress */
+  --color-funded-bg: #aee865;
+  --color-funded-ink: #1f3d0a;
+  --color-underfunded-bg: #f9d84a;
+  --color-underfunded-ink: #4a3a00;
+  --color-overspent-bg: #faada5;
+  --color-overspent-ink: #7d1610;
+  --color-zero-bg: #efebe1;
+  --color-zero-ink: #6b6862;
+  --color-progress-track: #ebe6da;
+  --color-progress-funded: #6cbf1b;
+  --color-progress-underfunded: #f0c419;
+  --color-progress-overspent: #e0484f;
+
+  /* Charts */
+  --color-chart-line: #1c1f58;
+
+  --shadow-pop:
+    0 10px 30px -8px rgb(20 20 50 / 0.22), 0 2px 6px rgb(20 20 50 / 0.08);
+  --shadow-dialog: 0 24px 64px -12px rgb(13 14 36 / 0.45);
+  --shadow-bar: 0 8px 24px -6px rgb(13 14 36 / 0.45);
+}
+
+/* Mantine runs headless (no Mantine CSS). Its inline positioning still relies
+   on these two pieces of its stylesheet. */
+:root {
+  --mantine-scale: 1;
+}
+[data-position][style*='top'] {
+  position: absolute;
+}
+[data-position][data-fixed] {
+  position: fixed;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-canvas font-sans text-[14px] text-ink antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    cursor: pointer;
+  }
+  :root {
+    accent-color: var(--color-primary);
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-primary) 25%, transparent);
+  }
+}
+
+/* Amounts never wrap ("−€1.500,00" must not break after the sign). Every
+   displayed amount is wrapped in .privacy-blur. */
+.privacy-blur {
+  white-space: nowrap;
+}
+
+/* Privacy mode (Actual's "Hide amounts"): like desktop-client, amounts render
+   in the Redacted Script scribble font, with a light smear so separators don't
+   reveal the size of the number; hovering reveals the value. Covers amount
+   inputs until focused and chart text, everywhere including portals. */
+[data-privacy='true'] .privacy-blur {
+  font-family: 'Redacted Script', var(--font-sans);
+  filter: blur(1.5px);
+}
+[data-privacy='true'] .privacy-blur:hover {
+  font-family: inherit;
+  filter: none;
+}
+[data-privacy='true'] input[inputmode='decimal']:not(:focus):not(:hover) {
+  font-family: 'Redacted Script', var(--font-sans);
+}
+/* Category/date axis ticks (band scales: month names, day numbers) aren't
+   amounts, so only numeric tick labels and other chart text are redacted. */
+[data-privacy='true'] svg text:not([data-ts-key*='tick-label:string']),
+[data-privacy='true'] [role='tooltip'] {
+  font-family: 'Redacted Script', var(--font-sans);
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+/* Dark theme: explicit choice, or system preference when no choice was made. */
+@layer theme {
+  /* Native controls (checkboxes, date pickers, selects, scrollbars) follow
+     the app theme, not just the OS. */
+  :root {
+    color-scheme: light;
+  }
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --color-shell: #121330;
+    --color-shell-hover: #1e2048;
+    --color-shell-active: #3d4090;
+    --color-shell-button: #26285a;
+    --color-canvas: #0c0d22;
+    --color-surface: #121330;
+    --color-surface-2: #1b1d42;
+    --color-raised: #33366f;
+    --color-card: #1d1f43;
+    --color-band: #15172d;
+    --color-line: #24264a;
+    --color-line-strong: #34376a;
+    --color-ink: #eef0ff;
+    --color-ink-muted: #a9abd2;
+    --color-ink-faint: #74769f;
+    --color-row-selected: #232662;
+    --color-primary: #7a80ff;
+    --color-primary-hover: #8f94ff;
+    --color-primary-soft: #23265a;
+    --color-primary-soft-hover: #2c3070;
+    --color-danger: #ff6b76;
+    --color-success: #8bd448;
+    --color-danger-soft: #3a1620;
+    --color-danger-soft-hover: #4a1c29;
+    --color-warning: #f5cd2e;
+    --color-scrim: rgb(0 0 0 / 0.6);
+    --color-rta: #2f5f11;
+    --color-rta-ink: #e9ffd2;
+    --color-rta-button: #7fd12a;
+    --color-rta-button-ink: #10240a;
+    --color-rta-zero: #24264a;
+    --color-rta-negative: #6a1f27;
+    --color-funded-bg: #7fd12a;
+    --color-funded-ink: #10240a;
+    --color-underfunded-bg: #f5cd2e;
+    --color-underfunded-ink: #2a2000;
+    --color-overspent-bg: #f2655f;
+    --color-overspent-ink: #2a0606;
+    --color-zero-bg: #262850;
+    --color-zero-ink: #a9abd2;
+    --color-progress-track: #262850;
+    --color-chart-line: #c7caff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']):not([data-theme='dark']) {
+      color-scheme: dark;
+      --color-shell: #121330;
+      --color-shell-hover: #1e2048;
+      --color-shell-active: #3d4090;
+      --color-shell-button: #26285a;
+      --color-canvas: #0c0d22;
+      --color-surface: #121330;
+      --color-surface-2: #1b1d42;
+      --color-raised: #33366f;
+      --color-card: #1d1f43;
+      --color-band: #15172d;
+      --color-line: #24264a;
+      --color-line-strong: #34376a;
+      --color-ink: #eef0ff;
+      --color-ink-muted: #a9abd2;
+      --color-ink-faint: #74769f;
+      --color-row-selected: #232662;
+      --color-primary: #7a80ff;
+      --color-primary-hover: #8f94ff;
+      --color-primary-soft: #23265a;
+      --color-primary-soft-hover: #2c3070;
+      --color-danger: #ff6b76;
+      --color-success: #8bd448;
+      --color-danger-soft: #3a1620;
+      --color-danger-soft-hover: #4a1c29;
+      --color-warning: #f5cd2e;
+      --color-scrim: rgb(0 0 0 / 0.6);
+      --color-rta: #2f5f11;
+      --color-rta-ink: #e9ffd2;
+      --color-rta-button: #7fd12a;
+      --color-rta-button-ink: #10240a;
+      --color-rta-zero: #24264a;
+      --color-rta-negative: #6a1f27;
+      --color-funded-bg: #7fd12a;
+      --color-funded-ink: #10240a;
+      --color-underfunded-bg: #f5cd2e;
+      --color-underfunded-ink: #2a2000;
+      --color-overspent-bg: #f2655f;
+      --color-overspent-ink: #2a0606;
+      --color-zero-bg: #262850;
+      --color-zero-ink: #a9abd2;
+      --color-progress-track: #262850;
+      --color-chart-line: #c7caff;
+    }
+  }
+}
+
+/* Touch: horizontal drags scrub the chart tooltip (the page keeps vertical
+   scrolling), without text selection or the long-press callout. */
+.chart-scrub {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}

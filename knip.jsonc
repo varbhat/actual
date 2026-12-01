@@ -7,7 +7,6 @@
     "nsTypes": "off",
     "duplicates": "off",
   },
-  "ignoreBinaries": ["electron-rebuild"],
   "workspaces": {
     ".": {
       "entry": ["bin/*.mts"],
@@ -30,34 +29,9 @@
       "ignoreBinaries": ["bin/tsx"],
       "ignoreDependencies": ["extensionless"],
     },
-    "packages/component-library": {
-      "entry": ["src/icons/index-template.ts", "src/icons/template.ts"],
-      "ignore": ["src/icons/.svgrrc.js", "src/icons/add-attribute.ts"],
-      "ignoreDependencies": ["@svgr/babel-plugin-add-jsx-attribute"],
-    },
     "packages/crdt": {
       "ignore": ["src/proto/**"],
       "ignoreDependencies": ["@bufbuild/protoc-gen-es"],
-    },
-    "packages/desktop-client": {
-      "entry": [
-        "bin/*.mjs",
-        "globals.ts",
-        "src/globals.ts",
-        "src/build-shims.js",
-      ],
-      "ignore": ["playwright.config.d.ts"],
-      "ignoreDependencies": ["plugins-service"],
-    },
-    "packages/desktop-electron": {
-      "entry": [
-        "preload.ts",
-        "server.ts",
-        "afterSignHook.ts",
-        "beforePackHook.ts",
-      ],
-      "ignoreBinaries": ["bin/update-client"],
-      "ignoreDependencies": ["better-sqlite3"],
     },
     "packages/docs": {
       "entry": [
@@ -80,26 +54,12 @@
         "util",
       ],
     },
-    "packages/mobile-client": {
-      "entry": ["bin/*"],
-      // Provided by the JDK and required for Android release signing
-      "ignoreBinaries": ["jarsigner"],
-      "ignore": [
-        "android/app/src/main/assets/**",
-        "ios/App/App/public/**",
-        "ios/DerivedData/**",
-      ],
-      "ignoreDependencies": [
-        "@capacitor/app",
-        "@capacitor/filesystem",
-        "@capacitor/geolocation",
-        "@capacitor/haptics",
-        "@capacitor/share",
-        "@capacitor/splash-screen",
-      ],
-    },
     "packages/plugins-service": {
       "entry": ["src/plugin-service-worker.ts"],
+    },
+    "packages/web-next": {
+      "entry": ["e2e/*.mjs", "bin/*.cjs", "src/bootstrap/build-shims.js"],
+      "ignore": [".dev/**"],
     },
     "packages/sync-server": {
       "entry": [

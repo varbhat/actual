@@ -1,0 +1,1953 @@
+// Sankey graph model, ported from desktop-client's sankey-spreadsheet.ts.
+// Pure: builds the payee → income category → account → budget → category
+// group → category graph from fetched rows (see useSankey.ts), then groups
+// small nodes into "Other", sorts, aligns layers with hidden nodes, labels
+// percentages, colors and trims to the chosen layer range.
+import * as monthUtils from '@actual-app/core/shared/months';
+import type {
+  CategoryGroupEntity,
+  RuleConditionEntity,
+} from '@actual-app/core/types/models';
+import { t } from 'i18next';
+
+import { chartColors, seriesPalette } from '#components/charts/palette';
+
+export type BudgetMonthCategory = {
+  id: string;
+  name: string;
+  spent?: number;
+  budgeted?: number;
+  balance?: number;
+  received?: number;
+};
+
+export type BudgetMonthGroup = {
+  id: string;
+  name: string;
+  is_income: boolean;
+  categories: BudgetMonthCategory[];
+};
+
+export type BudgetMonthResponse = {
+  categoryGroups: BudgetMonthGroup[];
+  totalIncome: number;
+  fromLastMonth: number;
+  forNextMonth: number;
+  lastMonthOverspent: number;
+  toBudget: number;
+};
+
+export type AggregatedBudget = {
+  toBudget: number;
+  fromPreviousMonth: number;
+  lastMonthOverspent: number;
+  categoryGroupsMap: Map<string, BudgetMonthGroup>;
+  forNextMonth: number;
+  startMonth: string;
+  endMonth: string;
+};
+
+export type SankeyNode = {
+  name: string;
+  percentageLabel?: string;
+  key: string;
+  color?: string;
+};
+
+export type SankeyLink = {
+  source: number;
+  target: number;
+  value: number;
+  tooltipInfo?: Array<{ name: string; value: number }>;
+  color?: string;
+};
+
+export type SankeyData = {
+  nodes: SankeyNode[];
+  links: SankeyLink[];
+};
+
+export type CategoryEntry = {
+  categoryGroup: string;
+  categoryGroupId: string;
+  category: string;
+  categoryId: string;
+  value: number;
+  isIncome: boolean;
+  isNegative: boolean;
+  accountName?: string;
+  accountId?: string;
+  payeeName?: string;
+  payeeId?: string;
+};
+
+export type TransferEntry = {
+  accountId: string;
+  accountName: string;
+  amount: number;
+  id: string;
+  transfer_id: string;
+};
+
+export type TransferPair = {
+  fromAccountId: string;
+  fromAccountName: string;
+  toAccountId: string;
+  toAccountName: string;
+  amount: number;
+};
+
+type WeightedTransferGraph = Map<string, Map<string, number>>;
+
+type DirectedGraphChildren<NodeKey extends string> = (
+  nodeKey: NodeKey,
+) => Iterable<NodeKey>;
+
+function findDirectedCycle<NodeKey extends string>(
+  nodes: Iterable<NodeKey>,
+  getChildren: DirectedGraphChildren<NodeKey>,
+): Array<[NodeKey, NodeKey]> | undefined {
+  const state = new Map<NodeKey, 'unvisited' | 'visiting' | 'visited'>();
+
+  type SearchFrame = {
+    nodeKey: NodeKey;
+    children: NodeKey[];
+    nextChildIndex: number;
+  };
+
+  for (const startNodeKey of Array.from(nodes).sort()) {
+    if (state.get(startNodeKey)) continue;
+
+    const path: NodeKey[] = [startNodeKey];
+    const pathIndex = new Map([[startNodeKey, 0]]);
+    const stack: SearchFrame[] = [
+      {
+        nodeKey: startNodeKey,
+        children: Array.from(getChildren(startNodeKey)).sort(),
+        nextChildIndex: 0,
+      },
+    ];
+    state.set(startNodeKey, 'visiting');
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const childKey = frame.children[frame.nextChildIndex];
+
+      if (childKey === undefined) {
+        state.set(frame.nodeKey, 'visited');
+        stack.pop();
+        pathIndex.delete(frame.nodeKey);
+        path.pop();
+        continue;
+      }
+
+      frame.nextChildIndex += 1;
+      const childState = state.get(childKey);
+      if (childState === 'visited') continue;
+
+      if (childState === 'visiting') {
+        const cycleStart = pathIndex.get(childKey);
+        if (cycleStart === undefined) continue;
+
+        const cycle: Array<[NodeKey, NodeKey]> = [];
+        for (let index = cycleStart; index < path.length - 1; index++) {
+          cycle.push([path[index], path[index + 1]]);
+        }
+        cycle.push([frame.nodeKey, childKey]);
+        return cycle;
+      }
+
+      state.set(childKey, 'visiting');
+      pathIndex.set(childKey, path.length);
+      path.push(childKey);
+      stack.push({
+        nodeKey: childKey,
+        children: Array.from(getChildren(childKey)).sort(),
+        nextChildIndex: 0,
+      });
+    }
+  }
+
+  return undefined;
+}
+
+function getStronglyConnectedComponents<NodeKey extends string>(
+  nodes: Iterable<NodeKey>,
+  getChildren: DirectedGraphChildren<NodeKey>,
+): NodeKey[][] {
+  const visitedIndex = new Map<NodeKey, number>();
+  const lowlink = new Map<NodeKey, number>();
+  const stack: NodeKey[] = [];
+  const activeStack = new Set<NodeKey>();
+  const components: NodeKey[][] = [];
+  let index = 0;
+
+  function strongConnect(nodeKey: NodeKey): void {
+    visitedIndex.set(nodeKey, index);
+    lowlink.set(nodeKey, index);
+    index += 1;
+    stack.push(nodeKey);
+    activeStack.add(nodeKey);
+
+    for (const childKey of getChildren(nodeKey)) {
+      if (!visitedIndex.has(childKey)) {
+        strongConnect(childKey);
+        lowlink.set(
+          nodeKey,
+          Math.min(lowlink.get(nodeKey) ?? 0, lowlink.get(childKey) ?? 0),
+        );
+      } else if (activeStack.has(childKey)) {
+        lowlink.set(
+          nodeKey,
+          Math.min(lowlink.get(nodeKey) ?? 0, visitedIndex.get(childKey) ?? 0),
+        );
+      }
+    }
+
+    if (lowlink.get(nodeKey) !== visitedIndex.get(nodeKey)) {
+      return;
+    }
+
+    const component: NodeKey[] = [];
+    let poppedNode: NodeKey | undefined;
+    do {
+      poppedNode = stack.pop();
+      if (!poppedNode) break;
+      activeStack.delete(poppedNode);
+      component.push(poppedNode);
+    } while (poppedNode !== nodeKey);
+
+    components.push(component);
+  }
+
+  for (const nodeKey of nodes) {
+    if (!visitedIndex.has(nodeKey)) {
+      strongConnect(nodeKey);
+    }
+  }
+
+  return components;
+}
+
+export type SortMode = 'per-group' | 'global' | 'budget-order';
+
+type NodeKey = string;
+export type NodeData = {
+  to: Map<NodeKey, number>;
+  value?: number;
+  type: GraphLayer;
+  name?: string;
+  labelKey?: string;
+  labelParams?: Record<string, string>;
+  isNegative?: boolean;
+  tooltipInfo?: Array<{ name: string; value: number }>;
+  percentageLabel?: string;
+  color?: string;
+};
+export type Graph = Map<NodeKey, NodeData>;
+type VisualLayerIndex = number;
+
+type TooltipInfoMap = Map<
+  NodeKey,
+  Map<NodeKey, Array<{ name: string; value: number }>>
+>;
+
+export const SpecialNodeKeys = {
+  ToBudget: 'to_budget',
+  Budgeted: 'budgeted',
+  LastMonthOverspent: 'last_month_overspent',
+  ForNextMonth: 'for_next_month',
+  FromPrevMonth: 'from_previous_month',
+  AvailableIncome: 'available_income',
+  AllAccounts: 'all_income',
+  OtherSuffix: '__OTHER_BUCKET',
+  HiddenSuffix: '__HIDDEN',
+  NegativeSuffix: '__NEGATIVE',
+  NoPayeeSuffix: '__NO_PAYEE',
+} as const;
+export const GraphLayers = {
+  IncomePayee: 'payee',
+  IncomeCategory: 'income_category',
+  Account: 'account',
+  Budget: 'budget',
+  CategoryGroup: 'category_group',
+  Category: 'category',
+} as const;
+export type GraphLayer = (typeof GraphLayers)[keyof typeof GraphLayers];
+
+export const GRAPH_LAYER_ORDER = [
+  GraphLayers.IncomePayee,
+  GraphLayers.IncomeCategory,
+  GraphLayers.Account,
+  GraphLayers.Budget,
+  GraphLayers.CategoryGroup,
+  GraphLayers.Category,
+] as const;
+
+export function isGraphLayer(value: unknown): value is GraphLayer {
+  return (
+    typeof value === 'string' &&
+    (Object.values(GraphLayers) as string[]).includes(value)
+  );
+}
+
+export function buildSankeyData(
+  baseGraph: Graph,
+  topNcategories: number,
+  categories: CategoryGroupEntity[],
+  categorySort: SortMode,
+  layerFrom: GraphLayer,
+  layerTo: GraphLayer,
+): SankeyData {
+  const graph = cloneGraph(baseGraph);
+
+  const toolTipInfoMap = groupOtherCategories(
+    graph,
+    topNcategories,
+    categorySort,
+  );
+  const sortedGraph = sortGraph(graph, categorySort, categories);
+  cleanUpNodes(sortedGraph);
+  addHiddenNodes(sortedGraph);
+  addPercentageLabels(sortedGraph);
+  addColors(sortedGraph);
+  filterGraphByLayers(sortedGraph, layerFrom, layerTo);
+
+  return convertToSankeyData(sortedGraph, toolTipInfoMap);
+}
+
+function cloneGraph(graph: Graph): Graph {
+  const clonedGraph: Graph = new Map();
+
+  for (const [key, node] of graph) {
+    clonedGraph.set(key, {
+      ...node,
+      to: new Map(node.to),
+      tooltipInfo: node.tooltipInfo?.map(info => ({ ...info })),
+    });
+  }
+
+  return clonedGraph;
+}
+
+// Filter budget category groups to only those matching the user's conditions.
+// Budget data is fetched unconditionally from api/budget-month, so we must
+// apply category conditions manually in JS (unlike the transaction path which
+// passes conditions directly into the AQL query).
+export function filterCategoryGroups(
+  categoryGroups: BudgetMonthGroup[],
+  conditions: RuleConditionEntity[],
+  conditionsOp: 'and' | 'or',
+): BudgetMonthGroup[] {
+  const categoryConditions = conditions.filter(
+    cond => cond.field === GraphLayers.Category,
+  );
+  const categoryGroupConditions = conditions.filter(
+    cond => cond.field === GraphLayers.CategoryGroup,
+  );
+
+  if (categoryConditions.length === 0 && categoryGroupConditions.length === 0) {
+    return categoryGroups;
+  }
+
+  const matchesStringCondition = (
+    id: string,
+    name: string,
+    cond: RuleConditionEntity,
+  ): boolean => {
+    const value = cond.value;
+    if (typeof cond.op !== 'string') {
+      throw new Error('Invalid op');
+    }
+    const op = cond.op;
+    if (op === 'is') return id === value;
+    if (op === 'isNot') return id !== value;
+    if (op === 'oneOf') return Array.isArray(value) && value.includes(id);
+    if (op === 'notOneOf') return !Array.isArray(value) || !value.includes(id);
+    if (op === 'contains') {
+      return (
+        typeof value === 'string' &&
+        name.toLowerCase().includes(value.toLowerCase())
+      );
+    }
+    if (op === 'doesNotContain') {
+      return (
+        typeof value === 'string' &&
+        !name.toLowerCase().includes(value.toLowerCase())
+      );
+    }
+    if (op === 'matches') {
+      if (typeof value !== 'string') return false;
+      if (value.length > 256) return false;
+      try {
+        const regex =
+          value.startsWith('/') && value.lastIndexOf('/') > 0
+            ? new RegExp(value.slice(1, value.lastIndexOf('/')), 'i')
+            : new RegExp(value, 'i');
+        return regex.test(name);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  const categoryMatchesConditions = (
+    catId: string,
+    catName: string,
+    groupId: string,
+    groupName: string,
+  ): boolean => {
+    const matchesCat = (cond: RuleConditionEntity) =>
+      matchesStringCondition(catId, catName, cond);
+    const matchesGroup = (cond: RuleConditionEntity) =>
+      matchesStringCondition(groupId, groupName, cond);
+
+    if (conditionsOp === 'or') {
+      return (
+        categoryConditions.some(matchesCat) ||
+        categoryGroupConditions.some(matchesGroup)
+      );
+    }
+    // 'and': all category conditions AND all category_group conditions must match
+    const catMatch =
+      categoryConditions.length === 0 || categoryConditions.every(matchesCat);
+    const groupMatch =
+      categoryGroupConditions.length === 0 ||
+      categoryGroupConditions.every(matchesGroup);
+    return catMatch && groupMatch;
+  };
+
+  return categoryGroups
+    .map(group => ({
+      ...group,
+      categories: group.categories.filter(cat =>
+        categoryMatchesConditions(cat.id, cat.name, group.id, group.name),
+      ),
+    }))
+    .filter(group => group.categories.length > 0);
+}
+
+export function aggregateCategoryData(
+  categoryData: readonly CategoryEntry[],
+  groupAccounts: boolean,
+): CategoryEntry[] {
+  if (!groupAccounts) {
+    return categoryData.map(entry => ({ ...entry }));
+  }
+
+  const groupedCategoryData = new Map<
+    string,
+    CategoryEntry & { signedValue: number }
+  >();
+
+  // Preserve payee paths while netting their account flows together.
+  categoryData.forEach(entry => {
+    const key = `${entry.categoryId}|${entry.payeeId}`;
+    const existingEntry = groupedCategoryData.get(key);
+    const signedValue = entry.isNegative ? -entry.value : entry.value;
+
+    if (existingEntry) {
+      existingEntry.signedValue += signedValue;
+    } else {
+      groupedCategoryData.set(key, {
+        ...entry,
+        payeeId: entry.payeeId,
+        payeeName: entry.payeeName,
+        value: Math.abs(signedValue),
+        isNegative: signedValue < 0,
+        signedValue,
+      });
+    }
+  });
+
+  return Array.from(groupedCategoryData.values())
+    .filter(entry => entry.signedValue !== 0)
+    .map(({ signedValue, ...entry }) => ({
+      ...entry,
+      value: Math.abs(signedValue),
+      isNegative: signedValue < 0,
+      ...(entry.accountName && entry.accountId
+        ? {
+            accountName: SpecialNodeKeys.AllAccounts,
+            accountId: SpecialNodeKeys.AllAccounts,
+          }
+        : {}),
+    }));
+}
+
+export function aggregateTransferPairs(
+  rawResults: TransferEntry[],
+): TransferPair[] {
+  const byId = new Map<string, TransferEntry>();
+  const byAccountId = new Map<string, string>();
+  const transferGraph: WeightedTransferGraph = new Map();
+
+  rawResults.forEach((transfer: TransferEntry) => {
+    byId.set(String(transfer.id), transfer);
+    byAccountId.set(String(transfer.accountId), transfer.accountName);
+  });
+
+  rawResults.forEach((from: TransferEntry) => {
+    const to = byId.get(String(from.transfer_id));
+    if (!to) return;
+
+    if (from.accountId > to.accountId) return;
+
+    const sourceAccountId = from.amount < 0 ? from.accountId : to.accountId;
+    const targetAccountId =
+      sourceAccountId === from.accountId ? to.accountId : from.accountId;
+    if (sourceAccountId === targetAccountId || from.amount === 0) return;
+
+    const children = transferGraph.get(sourceAccountId) ?? new Map();
+    children.set(
+      targetAccountId,
+      (children.get(targetAccountId) ?? 0) + Math.abs(from.amount),
+    );
+    transferGraph.set(sourceAccountId, children);
+  });
+
+  cancelTransferCycles(transferGraph);
+
+  return Array.from(transferGraph.entries())
+    .flatMap(([fromAccountId, children]) =>
+      Array.from(children.entries()).map(([toAccountId, amount]) => ({
+        fromAccountId,
+        fromAccountName: byAccountId.get(fromAccountId) || '',
+        toAccountId,
+        toAccountName: byAccountId.get(toAccountId) || '',
+        amount,
+      })),
+    )
+    .sort(
+      (first, second) =>
+        first.fromAccountId.localeCompare(second.fromAccountId) ||
+        first.toAccountId.localeCompare(second.toAccountId),
+    ) satisfies TransferPair[];
+}
+
+function cancelTransferCycles(graph: WeightedTransferGraph): void {
+  while (true) {
+    const cycle = findDirectedCycle(
+      graph.keys(),
+      accountId => graph.get(accountId)?.keys() ?? [],
+    );
+    if (!cycle) return;
+
+    const cycleAmount = Math.min(
+      ...cycle.map(
+        ([fromAccountId, toAccountId]) =>
+          graph.get(fromAccountId)?.get(toAccountId) ?? 0,
+      ),
+    );
+
+    cycle.forEach(([fromAccountId, toAccountId]) => {
+      const children = graph.get(fromAccountId);
+      if (!children) return;
+
+      const remainingAmount = (children.get(toAccountId) ?? 0) - cycleAmount;
+      if (remainingAmount > 0) {
+        children.set(toAccountId, remainingAmount);
+      } else {
+        children.delete(toAccountId);
+      }
+      if (children.size === 0) {
+        graph.delete(fromAccountId);
+      }
+    });
+  }
+}
+
+export function createBudgetGraph(
+  categoryData: CategoryEntry[],
+  aggregated: AggregatedBudget,
+): Graph {
+  const graph: Graph = new Map();
+
+  // Add initial budget nodes with no links
+  addNode(graph, SpecialNodeKeys.Budgeted, GraphLayers.Budget, 'Budgeted');
+  addNode(
+    graph,
+    SpecialNodeKeys.AvailableIncome,
+    GraphLayers.Account,
+    'Available funds',
+  );
+
+  categoryData.forEach(entry => {
+    if (entry.isIncome) {
+      // Income category > Available income
+      addNode(
+        graph,
+        entry.categoryId,
+        GraphLayers.IncomeCategory,
+        entry.category,
+      );
+      addValueToLink(
+        graph,
+        entry.categoryId,
+        SpecialNodeKeys.AvailableIncome,
+        entry.value,
+      );
+    } else {
+      if (entry.value >= 0) {
+        // Budgeted > Category group > Category
+        addNode(
+          graph,
+          entry.categoryGroupId,
+          GraphLayers.CategoryGroup,
+          entry.categoryGroup,
+        );
+        addNode(graph, entry.categoryId, GraphLayers.Category, entry.category);
+        addValueToLink(
+          graph,
+          entry.categoryGroupId,
+          entry.categoryId,
+          entry.value,
+        );
+        addValueToLink(
+          graph,
+          SpecialNodeKeys.Budgeted,
+          entry.categoryGroupId,
+          entry.value,
+        );
+        addValueToLink(
+          graph,
+          SpecialNodeKeys.AvailableIncome,
+          SpecialNodeKeys.Budgeted,
+          entry.value,
+        );
+      } else {
+        addNodeWithLabel(
+          graph,
+          entry.categoryId,
+          GraphLayers.Account,
+          'From {{category}}',
+          { category: entry.category },
+          true,
+        );
+        addValueToLink(
+          graph,
+          entry.categoryId,
+          SpecialNodeKeys.Budgeted,
+          Math.abs(entry.value),
+        );
+        addValueToLink(
+          graph,
+          SpecialNodeKeys.AvailableIncome,
+          SpecialNodeKeys.Budgeted,
+          entry.value,
+        );
+      }
+    }
+  });
+
+  if (aggregated.toBudget > 0) {
+    addNodeWithLabel(
+      graph,
+      SpecialNodeKeys.ToBudget,
+      GraphLayers.CategoryGroup,
+      'To budget',
+      undefined,
+      false,
+    );
+    addValueToLink(
+      graph,
+      SpecialNodeKeys.AvailableIncome,
+      SpecialNodeKeys.ToBudget,
+      aggregated.toBudget,
+    );
+  } else {
+    addNodeWithLabel(
+      graph,
+      SpecialNodeKeys.ToBudget,
+      GraphLayers.Account,
+      'Overbudgeted',
+      undefined,
+      true,
+    );
+    addValueToLink(
+      graph,
+      SpecialNodeKeys.ToBudget,
+      SpecialNodeKeys.Budgeted,
+      Math.abs(aggregated.toBudget),
+    );
+    addValueToLink(
+      graph,
+      SpecialNodeKeys.AvailableIncome,
+      SpecialNodeKeys.Budgeted,
+      -Math.abs(aggregated.toBudget),
+    );
+  }
+
+  addNodeWithLabel(
+    graph,
+    SpecialNodeKeys.FromPrevMonth,
+    GraphLayers.IncomeCategory,
+    'From {{month}}',
+    { month: monthUtils.prevMonth(aggregated.startMonth) },
+  );
+  addValueToLink(
+    graph,
+    SpecialNodeKeys.FromPrevMonth,
+    SpecialNodeKeys.AvailableIncome,
+    aggregated.fromPreviousMonth,
+  );
+  addNodeWithLabel(
+    graph,
+    SpecialNodeKeys.ForNextMonth,
+    GraphLayers.Budget,
+    'For {{month}}',
+    { month: monthUtils.nextMonth(aggregated.endMonth) },
+  );
+  addValueToLink(
+    graph,
+    SpecialNodeKeys.AvailableIncome,
+    SpecialNodeKeys.ForNextMonth,
+    aggregated.forNextMonth,
+  );
+  addNode(
+    graph,
+    SpecialNodeKeys.LastMonthOverspent,
+    GraphLayers.Budget,
+    'Overspent',
+  );
+  addValueToLink(
+    graph,
+    SpecialNodeKeys.AvailableIncome,
+    SpecialNodeKeys.LastMonthOverspent,
+    Math.abs(aggregated.lastMonthOverspent),
+  );
+
+  return graph;
+}
+
+export function createTransactionsGraph(
+  categoryData: CategoryEntry[],
+  transferData?: TransferPair[],
+  groupAccounts?: boolean,
+): Graph {
+  function addAccountNode(accountId: string, accountName: string): void {
+    if (accountId === SpecialNodeKeys.AllAccounts) {
+      addNodeWithLabel(
+        graph,
+        accountId,
+        GraphLayers.Account,
+        'Income',
+        undefined,
+      );
+    } else {
+      addNode(graph, accountId, GraphLayers.Account, accountName);
+    }
+  }
+
+  const graph: Graph = new Map();
+
+  categoryData.forEach(entry => {
+    if (entry.accountId && entry.accountName && entry.categoryId) {
+      if (entry.isIncome) {
+        if (entry.isNegative) {
+          // Account > Income category
+          addAccountNode(entry.accountId, entry.accountName);
+          addNodeWithLabel(
+            graph,
+            entry.categoryId + SpecialNodeKeys.NegativeSuffix,
+            GraphLayers.CategoryGroup,
+            entry.payeeName || entry.category,
+            undefined,
+            true,
+          );
+          addValueToLink(
+            graph,
+            entry.accountId,
+            entry.categoryId + SpecialNodeKeys.NegativeSuffix,
+            entry.value,
+          );
+        } else {
+          // Payee > Income category > Account
+          addNode(
+            graph,
+            entry.categoryId,
+            GraphLayers.IncomeCategory,
+            entry.category,
+          );
+          addAccountNode(entry.accountId, entry.accountName);
+          addValueToLink(graph, entry.categoryId, entry.accountId, entry.value);
+          if (entry.payeeId) {
+            addNode(
+              graph,
+              entry.payeeId,
+              GraphLayers.IncomePayee,
+              entry.payeeName,
+            );
+            addValueToLink(graph, entry.payeeId, entry.categoryId, entry.value);
+          }
+        }
+      } else {
+        if (entry.isNegative) {
+          // Account > Category group > Category
+          addAccountNode(entry.accountId, entry.accountName);
+          addNode(
+            graph,
+            entry.categoryGroupId,
+            GraphLayers.CategoryGroup,
+            entry.categoryGroup,
+          );
+          addNode(
+            graph,
+            entry.categoryId,
+            GraphLayers.Category,
+            entry.category,
+          );
+          addValueToLink(
+            graph,
+            entry.accountId,
+            entry.categoryGroupId,
+            entry.value,
+          );
+          addValueToLink(
+            graph,
+            entry.categoryGroupId,
+            entry.categoryId,
+            entry.value,
+          );
+        } else {
+          // Payee > Category > Account
+          const categoryKey = entry.categoryId + SpecialNodeKeys.NegativeSuffix;
+          addNode(
+            graph,
+            categoryKey,
+            GraphLayers.IncomeCategory,
+            entry.category,
+          );
+          addAccountNode(entry.accountId, entry.accountName);
+          addValueToLink(graph, categoryKey, entry.accountId, entry.value);
+          if (entry.payeeId) {
+            addNode(
+              graph,
+              entry.payeeId,
+              GraphLayers.IncomePayee,
+              entry.payeeName,
+            );
+            addValueToLink(graph, entry.payeeId, categoryKey, entry.value);
+          } else {
+            const noPayeeKey = entry.categoryId + SpecialNodeKeys.NoPayeeSuffix;
+            addNode(
+              graph,
+              noPayeeKey,
+              GraphLayers.IncomePayee,
+              t('(No payee)'),
+            );
+            addValueToLink(graph, noPayeeKey, categoryKey, entry.value);
+          }
+        }
+      }
+    }
+  });
+
+  // If transfer data is provided, add links between accounts representing transfers.
+  // Pair transactions strictly by transfer_id === id.
+  if (transferData && transferData.length > 0 && !groupAccounts) {
+    transferData.forEach((pair: TransferPair) => {
+      addAccountNode(pair.fromAccountId, pair.fromAccountName);
+      addAccountNode(pair.toAccountId, pair.toAccountName);
+      addValueToLink(graph, pair.fromAccountId, pair.toAccountId, pair.amount);
+    });
+  }
+
+  return graph;
+}
+
+export function addNode(
+  graph: Graph,
+  key: NodeKey,
+  type: GraphLayer,
+  name?: string,
+) {
+  if (!graph.has(key)) {
+    graph.set(key, {
+      to: new Map(),
+      type,
+      name,
+    });
+  }
+}
+
+export function addNodeWithLabel(
+  graph: Graph,
+  key: NodeKey,
+  type: GraphLayer,
+  labelKey: string,
+  labelParams?: Record<string, string>,
+  isNegative?: boolean,
+) {
+  if (!graph.has(key)) {
+    graph.set(key, {
+      to: new Map(),
+      type,
+      labelKey,
+      labelParams,
+      isNegative,
+    });
+  }
+}
+
+export function addValueToLink(
+  graph: Graph,
+  from: NodeKey,
+  to: NodeKey,
+  value: number,
+) {
+  const fromNode = graph.get(from);
+  if (fromNode) {
+    fromNode.to.set(to, (fromNode.to.get(to) ?? 0) + value);
+  }
+}
+
+export function getLayer(
+  graph: Graph,
+  key: NodeKey,
+  layerCache?: Map<NodeKey, VisualLayerIndex>,
+): number {
+  const resolvedLayerCache = layerCache ?? new Map<NodeKey, VisualLayerIndex>();
+
+  const cachedLayer = resolvedLayerCache.get(key);
+  if (cachedLayer !== undefined) {
+    return cachedLayer;
+  }
+
+  if (!graph.has(key)) {
+    resolvedLayerCache.set(key, 0);
+    return 0;
+  }
+
+  const computedLayers = getLayersByStronglyConnectedComponents(graph);
+  computedLayers.forEach((layer, nodeKey) => {
+    resolvedLayerCache.set(nodeKey, layer);
+  });
+
+  return resolvedLayerCache.get(key) ?? 0;
+}
+
+function getLayersByStronglyConnectedComponents(
+  graph: Graph,
+): Map<NodeKey, VisualLayerIndex> {
+  const components = getStronglyConnectedComponents(graph.keys(), nodeKey =>
+    Array.from(graph.get(nodeKey)?.to.keys() ?? []).filter(childKey =>
+      graph.has(childKey),
+    ),
+  );
+  const componentByNode = new Map<NodeKey, number>();
+  components.forEach((component, componentIndex) => {
+    component.forEach(nodeKey => {
+      componentByNode.set(nodeKey, componentIndex);
+    });
+  });
+
+  const parentsByComponent = new Map<number, Set<number>>();
+  for (
+    let componentIndex = 0;
+    componentIndex < components.length;
+    componentIndex += 1
+  ) {
+    parentsByComponent.set(componentIndex, new Set());
+  }
+
+  for (const [sourceKey, sourceNode] of graph) {
+    const sourceComponent = componentByNode.get(sourceKey);
+    if (sourceComponent === undefined) {
+      continue;
+    }
+
+    for (const targetKey of sourceNode.to.keys()) {
+      const targetComponent = componentByNode.get(targetKey);
+      if (
+        targetComponent === undefined ||
+        targetComponent === sourceComponent
+      ) {
+        continue;
+      }
+
+      parentsByComponent.get(targetComponent)?.add(sourceComponent);
+    }
+  }
+
+  const layerByComponent = new Map<number, VisualLayerIndex>();
+  function resolveComponentLayer(componentIndex: number): VisualLayerIndex {
+    const cachedComponentLayer = layerByComponent.get(componentIndex);
+    if (cachedComponentLayer !== undefined) {
+      return cachedComponentLayer;
+    }
+
+    const parents = parentsByComponent.get(componentIndex);
+    if (!parents || parents.size === 0) {
+      layerByComponent.set(componentIndex, 0);
+      return 0;
+    }
+
+    const layer =
+      1 + Math.max(...Array.from(parents).map(resolveComponentLayer));
+    layerByComponent.set(componentIndex, layer);
+    return layer;
+  }
+
+  const layerByNode = new Map<NodeKey, VisualLayerIndex>();
+  for (const [nodeKey, componentIndex] of componentByNode) {
+    layerByNode.set(nodeKey, resolveComponentLayer(componentIndex));
+  }
+
+  return layerByNode;
+}
+
+function getComputedNodeLayers(graph: Graph): Map<NodeKey, VisualLayerIndex> {
+  const layerCache = new Map<NodeKey, VisualLayerIndex>();
+
+  for (const key of graph.keys()) {
+    getLayer(graph, key, layerCache);
+  }
+
+  return layerCache;
+}
+
+/** Hidden nodes only keep layers aligned; they are never drawn. */
+export function isHiddenNodeKey(key: NodeKey): boolean {
+  return key.endsWith(SpecialNodeKeys.HiddenSuffix);
+}
+
+function groupOtherCategories(
+  graph: Graph,
+  topN: number,
+  categorySort: SortMode = 'per-group',
+): TooltipInfoMap {
+  const toolTipInfoMap: TooltipInfoMap = new Map();
+  const structuralKeys = new Set<string>(Object.values(SpecialNodeKeys));
+
+  function isGroupableNode(key: NodeKey): boolean {
+    const node = graph.get(key);
+    return Boolean(
+      node &&
+      !key.endsWith(SpecialNodeKeys.OtherSuffix) &&
+      !structuralKeys.has(key) &&
+      !node.isNegative,
+    );
+  }
+
+  Object.values(GraphLayers).forEach(layer => {
+    let ordinaryNodes = nodesInLayer(graph, layer).filter(isGroupableNode);
+    let otherNodes = nodesInLayer(graph, layer).filter(s =>
+      s.endsWith(SpecialNodeKeys.OtherSuffix),
+    );
+
+    while (ordinaryNodes.length + otherNodes.length > topN) {
+      let minValue = Infinity;
+      let nodeToDelete: NodeKey | undefined;
+      for (const nodeKey of ordinaryNodes) {
+        const nodeValue = getNodeValue(graph, nodeKey);
+        if (nodeValue < minValue) {
+          minValue = nodeValue;
+          nodeToDelete = nodeKey;
+        }
+      }
+
+      if (nodeToDelete === undefined) break; // safety
+
+      moveToOther(
+        graph,
+        nodeToDelete,
+        toolTipInfoMap,
+        categorySort === 'global',
+      );
+
+      ordinaryNodes = nodesInLayer(graph, layer).filter(isGroupableNode);
+      otherNodes = nodesInLayer(graph, layer).filter(s =>
+        s.endsWith(SpecialNodeKeys.OtherSuffix),
+      );
+    }
+  });
+
+  return toolTipInfoMap;
+}
+
+export function nodesInLayer(graph: Graph, layer: GraphLayer): NodeKey[] {
+  return Array.from(graph)
+    .filter(([, data]) => data.type === layer)
+    .map(([key]) => key);
+}
+
+function moveToOther(
+  graph: Graph,
+  key: NodeKey,
+  toolTipInfoMap: TooltipInfoMap,
+  globalOther: boolean = false,
+) {
+  const nodeData = graph.get(key);
+  if (!nodeData) {
+    return;
+  }
+
+  // Get nodes connected to this node
+  const toNodes = Array.from(graph.get(key)?.to.keys() ?? []);
+  const fromNodes = Array.from(graph).filter(([, data]) => data.to.has(key));
+
+  let otherKey: NodeKey;
+  if (globalOther) {
+    otherKey = nodeData.type + SpecialNodeKeys.OtherSuffix;
+  } else {
+    otherKey = nodeData.type + SpecialNodeKeys.OtherSuffix;
+
+    if (nodeData.type === GraphLayers.Category) {
+      const categoryGroupResult = getCategoryGroup(graph, key);
+      if (categoryGroupResult) {
+        const categoryGroupKey = categoryGroupResult[0];
+        otherKey = categoryGroupKey + SpecialNodeKeys.OtherSuffix;
+      }
+    } else if (nodeData.type === GraphLayers.IncomePayee) {
+      const incomeCategoryKey = Array.from(
+        graph.get(key)?.to.keys() ?? [],
+      ).find(k => graph.get(k)?.type === GraphLayers.IncomeCategory);
+      if (incomeCategoryKey) {
+        otherKey = incomeCategoryKey + SpecialNodeKeys.OtherSuffix;
+      }
+    }
+  }
+
+  // Make sure the Other node exists
+  addNode(graph, otherKey, nodeData.type, 'Other');
+
+  fromNodes.forEach(([fromKey, fromData]) => {
+    const linkValue = fromData.to.get(key);
+    if (linkValue !== undefined) {
+      // Avoid creating self-links (otherKey -> otherKey) which produce
+      // immediate cycles and can break recursive layer computation.
+      if (fromKey !== otherKey) {
+        addValueToLink(graph, fromKey, otherKey, linkValue);
+        newAddTooltipInfo(
+          toolTipInfoMap,
+          fromKey,
+          otherKey,
+          graph.get(key)?.name ?? key,
+          linkValue,
+        );
+      }
+    }
+  });
+  toNodes.forEach(toKey => {
+    const fromData = graph.get(key);
+    const linkValue = fromData?.to.get(toKey);
+    if (linkValue !== undefined) {
+      // Avoid creating self-links (otherKey -> otherKey)
+      if (otherKey !== toKey) {
+        addValueToLink(graph, otherKey, toKey, linkValue);
+        newAddTooltipInfo(
+          toolTipInfoMap,
+          otherKey,
+          toKey,
+          graph.get(key)?.name ?? key,
+          linkValue,
+        );
+      }
+    }
+  });
+
+  toNodes.forEach(toKey => {
+    deleteLink(graph, key, toKey);
+  });
+  fromNodes.forEach(([fromKey]) => {
+    deleteLink(graph, fromKey, key);
+  });
+
+  graph.delete(key);
+}
+
+function newAddTooltipInfo(
+  toolTipInfoMap: TooltipInfoMap,
+  from: NodeKey,
+  to: NodeKey,
+  name: string,
+  value: number,
+) {
+  if (!toolTipInfoMap.has(from)) {
+    toolTipInfoMap.set(from, new Map());
+  }
+  const innerMap = toolTipInfoMap.get(from)!;
+  const existingInfo = innerMap.get(to) ?? [];
+  if (!existingInfo.find(info => info.name === name)) {
+    innerMap.set(to, [...existingInfo, { name, value }]);
+  }
+}
+
+export function getCategoryGroup(graph: Graph, key: NodeKey) {
+  return Array.from(graph).filter(
+    ([, data]) => data.to.has(key) && data.type === GraphLayers.CategoryGroup,
+  )[0];
+}
+
+export function deleteLink(graph: Graph, from: NodeKey, to: NodeKey) {
+  const fromNode = graph.get(from);
+  if (fromNode) {
+    fromNode.to.delete(to);
+  }
+}
+
+export function sortGraph(
+  graph: Graph,
+  categorySort: SortMode = 'per-group',
+  categories: CategoryGroupEntity[],
+): Graph {
+  function sortRelatedNodesAroundAnchors(
+    entries: Array<[string, NodeData]>,
+    anchorLayer: GraphLayer,
+    relatedLayer: GraphLayer,
+    placement: 'before' | 'after',
+  ) {
+    const anchorKeys = nodesInLayer(graph, anchorLayer);
+
+    anchorKeys.forEach(anchorKey => {
+      const anchor = graph.get(anchorKey);
+      if (!anchor) return;
+
+      const relatedKeys =
+        placement === 'after'
+          ? Array.from(anchor.to.keys()).filter(
+              key => graph.get(key)?.type === relatedLayer,
+            )
+          : Array.from(graph)
+              .filter(
+                ([, data]) =>
+                  data.type === relatedLayer && data.to.has(anchorKey),
+              )
+              .map(([key]) => key);
+
+      const otherKey = `${anchorKey}${SpecialNodeKeys.OtherSuffix}`;
+      const relatedOtherKey =
+        graph.get(otherKey)?.type === relatedLayer ? otherKey : undefined;
+      const orderedRelatedKeys = relatedKeys.filter(key => key !== otherKey);
+
+      const relatedEntries = orderedRelatedKeys
+        .map(key => entries.find(([entryKey]) => entryKey === key))
+        .filter((entry): entry is [string, NodeData] => entry !== undefined);
+      relatedEntries.sort(
+        ([keyA], [keyB]) =>
+          getNodeValue(graph, keyB) - getNodeValue(graph, keyA),
+      );
+
+      const otherEntry = relatedOtherKey
+        ? entries.find(([entryKey]) => entryKey === relatedOtherKey)
+        : undefined;
+
+      const relatedKeysToMove = new Set(orderedRelatedKeys);
+      if (relatedOtherKey) {
+        relatedKeysToMove.add(relatedOtherKey);
+      }
+      const entriesWithoutRelated = entries.filter(
+        ([entryKey]) => !relatedKeysToMove.has(entryKey),
+      );
+      const anchorIndex = entriesWithoutRelated.findIndex(
+        ([entryKey]) => entryKey === anchorKey,
+      );
+      if (anchorIndex === -1) {
+        return;
+      }
+
+      const insertionIndex =
+        placement === 'before' ? anchorIndex : anchorIndex + 1;
+      const nodesToInsert = otherEntry
+        ? [...relatedEntries, otherEntry]
+        : relatedEntries;
+
+      entriesWithoutRelated.splice(insertionIndex, 0, ...nodesToInsert);
+      entries.length = 0;
+      entries.push(...entriesWithoutRelated);
+    });
+  }
+
+  let sortedEntries: Array<[string, NodeData]>;
+  if (categorySort === 'global') {
+    sortedEntries = Array.from(graph.entries()).sort(
+      ([keyA], [keyB]) => getNodeValue(graph, keyB) - getNodeValue(graph, keyA),
+    );
+    sortedEntries.forEach(([key]) => {
+      if (key.endsWith(SpecialNodeKeys.OtherSuffix)) {
+        moveNodeToEnd(sortedEntries, key);
+      }
+    });
+  } else if (categorySort === 'per-group') {
+    sortedEntries = Array.from(graph.entries()).sort(
+      ([keyA], [keyB]) => getNodeValue(graph, keyB) - getNodeValue(graph, keyA),
+    );
+
+    sortRelatedNodesAroundAnchors(
+      sortedEntries,
+      GraphLayers.CategoryGroup,
+      GraphLayers.Category,
+      'after',
+    );
+    sortRelatedNodesAroundAnchors(
+      sortedEntries,
+      GraphLayers.IncomeCategory,
+      GraphLayers.IncomePayee,
+      'before',
+    );
+  } else {
+    const used = new Set<NodeKey>();
+    sortedEntries = [];
+
+    // 1. Add entries by category group and subcategory order
+    categories.forEach(group => {
+      const groupNode = graph.get(group.id);
+      if (groupNode) {
+        sortedEntries.push([group.id, groupNode]);
+        used.add(group.id);
+      }
+
+      if (group.categories && group.categories.length) {
+        group.categories.forEach(cat => {
+          const categoryNode = graph.get(cat.id);
+          if (categoryNode) {
+            sortedEntries.push([cat.id, categoryNode]);
+            used.add(cat.id);
+          }
+        });
+      }
+
+      const otherKey = `${group.id}${SpecialNodeKeys.OtherSuffix}`;
+      const otherNode = graph.get(otherKey);
+      if (otherNode) {
+        sortedEntries.push([otherKey, otherNode]);
+        used.add(otherKey);
+      }
+    });
+
+    // 2. Add all remaining entries that weren't used (preserving graph order)
+    for (const [key, data] of graph) {
+      if (!used.has(key)) {
+        sortedEntries.push([key, data]);
+      }
+    }
+  }
+
+  // We always want certain nodes to be shown at the start/end of their layers
+  sortedEntries
+    .filter(([, nodeData]) => nodeData.isNegative)
+    .forEach(([key]) => {
+      moveNodeToStart(sortedEntries, key);
+    });
+  const toBudgetNode = graph.get(SpecialNodeKeys.ToBudget);
+  if (toBudgetNode) {
+    if (toBudgetNode.isNegative) {
+      moveNodeToStart(sortedEntries, SpecialNodeKeys.ToBudget);
+    } else {
+      moveNodeToEnd(sortedEntries, SpecialNodeKeys.ToBudget);
+    }
+  }
+  moveNodeToEnd(sortedEntries, SpecialNodeKeys.LastMonthOverspent);
+  moveNodeToEnd(sortedEntries, SpecialNodeKeys.ForNextMonth);
+  moveNodeToEnd(sortedEntries, SpecialNodeKeys.FromPrevMonth);
+  return new Map(sortedEntries);
+}
+
+export function moveNodeToEnd(
+  entries: Array<[string, NodeData]>,
+  key: NodeKey,
+) {
+  const nodeIndex = entries.findIndex(([nodekey]) => nodekey === key);
+  if (nodeIndex !== -1) {
+    const [entry] = entries.splice(nodeIndex, 1);
+    entries.push(entry);
+  }
+}
+
+export function moveNodeToStart(
+  entries: Array<[string, NodeData]>,
+  key: NodeKey,
+) {
+  const nodeIndex = entries.findIndex(([nodekey]) => nodekey === key);
+  if (nodeIndex !== -1) {
+    const [entry] = entries.splice(nodeIndex, 1);
+    entries.unshift(entry);
+  }
+}
+
+export function getNodeValue(
+  graph: Graph,
+  key: NodeKey,
+  computedLayersByNode?: Map<NodeKey, VisualLayerIndex>,
+): number {
+  const resolvedLayersByNode =
+    computedLayersByNode ?? getComputedNodeLayers(graph);
+  let nodeValue: number = 0;
+
+  if ((resolvedLayersByNode.get(key) ?? 0) === 0) {
+    // Look at outgoing links for root nodes
+    const node = graph.get(key);
+    if (node) {
+      node.to.forEach((value, targetKey) => {
+        if (isHiddenNodeKey(targetKey)) {
+          return;
+        }
+        nodeValue += value ?? 0;
+      });
+    }
+  } else {
+    graph.forEach((data, sourceKey) => {
+      if (isHiddenNodeKey(sourceKey)) {
+        return;
+      }
+      nodeValue += data.to.get(key) ?? 0;
+    });
+
+    // If the node is masked behind hidden nodes, use its visible outgoing flow.
+    if (nodeValue <= 0) {
+      nodeValue = 0;
+      const node = graph.get(key);
+      if (node) {
+        node.to.forEach((value, targetKey) => {
+          if (isHiddenNodeKey(targetKey)) {
+            return;
+          }
+          nodeValue += value;
+        });
+      }
+    }
+  }
+  return nodeValue;
+}
+
+export function addPercentageLabels(graph: Graph): void {
+  const layerSums = new Map<string, number>();
+  const computedLayersByNode = getComputedNodeLayers(graph);
+
+  function getPercentageGroup(data: NodeData, layer: VisualLayerIndex): string {
+    // Accounts can be split across visual columns by hidden alignment nodes,
+    // but their percentages should still describe the account distribution.
+    return data.type === GraphLayers.Account
+      ? `type:${data.type}`
+      : `layer:${layer}`;
+  }
+
+  // First pass: calculate visual-layer sums
+  graph.forEach((_: NodeData, key: NodeKey) => {
+    if (isHiddenNodeKey(key)) {
+      return;
+    }
+
+    const layer = computedLayersByNode.get(key);
+    if (layer === undefined) {
+      return;
+    }
+
+    const nodeValue = getNodeValue(graph, key, computedLayersByNode);
+    const percentageGroup = getPercentageGroup(graph.get(key)!, layer);
+    layerSums.set(
+      percentageGroup,
+      (layerSums.get(percentageGroup) ?? 0) + nodeValue,
+    );
+  });
+
+  // Second pass: assign percentage label to each node
+  graph.forEach((data: NodeData, key: NodeKey) => {
+    if (isHiddenNodeKey(key)) {
+      data.percentageLabel = undefined;
+      return;
+    }
+
+    const layer = computedLayersByNode.get(key);
+    if (layer === undefined) {
+      data.percentageLabel = undefined;
+      return;
+    }
+
+    const nodeValue = getNodeValue(graph, key, computedLayersByNode);
+    const percentageGroup = getPercentageGroup(data, layer);
+    const layerTotal = layerSums.get(percentageGroup) ?? 1;
+    const percentage = layerTotal ? (nodeValue / layerTotal) * 100 : 0;
+    data.percentageLabel = `${percentage.toFixed(1)}%`;
+  });
+}
+
+function addColors(graph: Graph) {
+  const colors = seriesPalette;
+
+  for (const key of graph.keys()) {
+    const node = graph.get(key);
+    if (node) {
+      node.color = colors[colorIndexFromKey(key, colors.length)];
+    }
+  }
+
+  setColor(graph, SpecialNodeKeys.ToBudget, chartColors.income);
+  graph.forEach((node, key) => {
+    if (node.isNegative) {
+      setColor(graph, key, chartColors.debts);
+    }
+  });
+  setColor(graph, SpecialNodeKeys.LastMonthOverspent, chartColors.debts);
+  setColor(graph, SpecialNodeKeys.FromPrevMonth, chartColors.transfers);
+  setColor(graph, SpecialNodeKeys.ForNextMonth, chartColors.transfers);
+  setColor(graph, SpecialNodeKeys.Budgeted, chartColors.assets);
+  setColor(graph, SpecialNodeKeys.AvailableIncome, chartColors.assets);
+  setColor(graph, SpecialNodeKeys.AllAccounts, chartColors.assets);
+}
+
+function colorIndexFromKey(key: string, colorCount: number): number {
+  // Use the first three chars of the key (UUID) as a stable random value
+  const hex = key.replace(/[^0-9a-f]/gi, '').slice(0, 3);
+  const val = parseInt(hex || '0', 16);
+  return val % colorCount;
+}
+
+function setColor(graph: Graph, key: NodeKey, color: string) {
+  const node = graph.get(key);
+  if (node) {
+    node.color = color;
+  }
+}
+
+export function addHiddenNodes(graph: Graph) {
+  // Nodes with parents/children different than other nodes in the same layer might end up
+  // in the wrong place in the graph. This fixes that, by adding extra, hidden nodes.
+
+  // Group nodes by type
+  const nodesByType: Partial<Record<GraphLayer, Array<[NodeKey, NodeData]>>> =
+    {};
+
+  for (const [key, node] of graph) {
+    if (!nodesByType[node.type]) nodesByType[node.type] = [];
+    nodesByType[node.type]!.push([key, node]);
+  }
+
+  const { typeHasParent, typeHasChild } = buildTypeConnectivity(
+    graph,
+    nodesByType,
+  );
+
+  const activeLayerOrder = GRAPH_LAYER_ORDER.filter(
+    layer => (nodesByType[layer]?.length ?? 0) > 0,
+  );
+  const layerIndex = new Map<GraphLayer, number>();
+  activeLayerOrder.forEach((layer, index) => {
+    layerIndex.set(layer, index);
+  });
+
+  function addHiddenParentChain(key: NodeKey, type: GraphLayer) {
+    const typeIndex = layerIndex.get(type);
+    if (typeIndex === undefined || typeIndex <= 0) {
+      return;
+    }
+
+    let childKey = key;
+    for (let i = typeIndex - 1; i >= 0; i--) {
+      const parentType = activeLayerOrder[i];
+      if (!parentType) {
+        continue;
+      }
+      const parentKey = `${key}_${parentType}${SpecialNodeKeys.HiddenSuffix}`;
+      addNode(graph, parentKey, parentType, '');
+      addValueToLink(graph, parentKey, childKey, -1);
+      childKey = parentKey;
+    }
+  }
+
+  function addHiddenChildChain(key: NodeKey, type: GraphLayer) {
+    const typeIndex = layerIndex.get(type);
+    if (
+      typeIndex === undefined ||
+      typeIndex < 0 ||
+      typeIndex >= activeLayerOrder.length - 1
+    ) {
+      return;
+    }
+
+    let parentKey = key;
+    for (let i = typeIndex + 1; i < activeLayerOrder.length; i++) {
+      const childType = activeLayerOrder[i];
+      if (!childType) {
+        continue;
+      }
+      const childKey = `${key}_${childType}${SpecialNodeKeys.HiddenSuffix}`;
+      addNode(graph, childKey, childType, '');
+      addValueToLink(graph, parentKey, childKey, -1);
+      parentKey = childKey;
+    }
+  }
+
+  // Now: find and fix "problematic" nodes
+  for (const typeStr in nodesByType) {
+    if (!isGraphLayer(typeStr)) continue;
+    const type = typeStr;
+    const nodes = nodesByType[type];
+    if (!nodes) continue;
+    for (const [key, node] of nodes) {
+      const nodeHasParent = hasParent(graph, key);
+      const nodeHasChild = hasChild(node);
+      if (!nodeHasParent && typeHasParent[type]) {
+        // This node is at the wrong layer and needs hidden parents.
+        addHiddenParentChain(key, type);
+      }
+      if (!nodeHasChild && typeHasChild[type]) {
+        // This node is at the wrong layer and needs hidden children.
+        addHiddenChildChain(key, type);
+      }
+    }
+  }
+
+  ensureCategoryGroupsFollowAccountLayers(graph);
+}
+
+function ensureCategoryGroupsFollowAccountLayers(graph: Graph) {
+  let computedLayersByNode = getComputedNodeLayers(graph);
+
+  let maxVisibleAccountLayer = -1;
+  for (const [key, node] of graph) {
+    if (node.type !== GraphLayers.Account || isHiddenNodeKey(key)) {
+      continue;
+    }
+
+    const nodeLayer = computedLayersByNode.get(key);
+    if (nodeLayer !== undefined && nodeLayer > maxVisibleAccountLayer) {
+      maxVisibleAccountLayer = nodeLayer;
+    }
+  }
+
+  if (maxVisibleAccountLayer < 0) {
+    return;
+  }
+
+  const categoryGroupsToPush: NodeKey[] = [];
+  for (const [key, node] of graph) {
+    if (node.type !== GraphLayers.CategoryGroup) {
+      continue;
+    }
+
+    const nodeLayer = computedLayersByNode.get(key);
+    if (nodeLayer !== undefined && nodeLayer <= maxVisibleAccountLayer) {
+      categoryGroupsToPush.push(key);
+    }
+  }
+
+  for (const key of categoryGroupsToPush) {
+    let currentLayer = computedLayersByNode.get(key);
+    while (
+      currentLayer !== undefined &&
+      currentLayer <= maxVisibleAccountLayer
+    ) {
+      const deepestParent = getDeepestParentKey(
+        graph,
+        key,
+        computedLayersByNode,
+      );
+      if (!deepestParent) {
+        break;
+      }
+
+      const hiddenParentKey = `${key}_${GraphLayers.Account}_${currentLayer}${SpecialNodeKeys.HiddenSuffix}`;
+      addNode(graph, hiddenParentKey, GraphLayers.Account, '');
+      addValueToLink(graph, deepestParent, hiddenParentKey, -1);
+      addValueToLink(graph, hiddenParentKey, key, -1);
+
+      computedLayersByNode = getComputedNodeLayers(graph);
+      currentLayer = computedLayersByNode.get(key);
+    }
+  }
+}
+
+function getDeepestParentKey(
+  graph: Graph,
+  nodeKey: NodeKey,
+  computedLayersByNode: Map<NodeKey, VisualLayerIndex>,
+): NodeKey | undefined {
+  let deepestParent: NodeKey | undefined;
+  let deepestLayer = -Infinity;
+
+  for (const [parentKey, data] of graph) {
+    if (!data.to.has(nodeKey)) {
+      continue;
+    }
+
+    const parentLayer = computedLayersByNode.get(parentKey);
+    if (parentLayer !== undefined && parentLayer > deepestLayer) {
+      deepestLayer = parentLayer;
+      deepestParent = parentKey;
+    }
+  }
+
+  return deepestParent;
+}
+
+function buildTypeConnectivity(
+  graph: Map<NodeKey, NodeData>,
+  nodesByType: Partial<Record<GraphLayer, Array<[NodeKey, NodeData]>>>,
+) {
+  const typeHasParent = {} as Record<GraphLayer, boolean>;
+  const typeHasChild = {} as Record<GraphLayer, boolean>;
+
+  for (const typeStr in nodesByType) {
+    if (!isGraphLayer(typeStr)) continue;
+    const type = typeStr;
+    const nodes = nodesByType[type];
+    if (!nodes) continue;
+    typeHasParent[type] = false;
+    typeHasChild[type] = false;
+    for (const [key, node] of nodes) {
+      if (hasParent(graph, key)) typeHasParent[type] = true;
+      if (hasChild(node)) typeHasChild[type] = true;
+    }
+  }
+  return { typeHasParent, typeHasChild };
+}
+
+export function hasParent(
+  graph: Map<NodeKey, NodeData>,
+  key: NodeKey,
+): boolean {
+  for (const [_, data] of graph) {
+    if (data.to.has(key)) return true;
+  }
+  return false;
+}
+
+export function hasChild(node: NodeData): boolean {
+  return node.to.size > 0;
+}
+
+export function filterGraphByLayers(
+  graph: Graph,
+  layerFrom: GraphLayer,
+  layerTo: GraphLayer,
+): void {
+  const layerIndices = new Map<string, number>();
+  GRAPH_LAYER_ORDER.forEach((layer, index) => {
+    layerIndices.set(layer, index);
+  });
+
+  const fromIndex = layerIndices.get(layerFrom);
+  const toIndex = layerIndices.get(layerTo);
+
+  if (fromIndex !== undefined && toIndex !== undefined) {
+    const keysToDelete: NodeKey[] = [];
+    graph.forEach((data, key) => {
+      const nodeLayerIndex = layerIndices.get(data.type);
+      if (nodeLayerIndex !== undefined) {
+        if (nodeLayerIndex < fromIndex || nodeLayerIndex > toIndex) {
+          keysToDelete.push(key);
+        }
+      }
+    });
+
+    keysToDelete.forEach(key => graph.delete(key));
+  }
+}
+
+export function cleanUpNodes(graph: Graph) {
+  // 1. Remove all `.to` links with value ===0
+  for (const [, node] of graph) {
+    for (const [target, value] of node.to) {
+      if (value === 0) {
+        node.to.delete(target);
+      }
+    }
+  }
+
+  // 2. Find all nodes that are targets of remaining links ("has incoming link")
+  const hasIncoming = new Set<NodeKey>();
+  for (const [, node] of graph) {
+    for (const target of node.to.keys()) {
+      hasIncoming.add(target);
+    }
+  }
+
+  // 3. Collect keys to remove (no incoming links and no outgoing links)
+  const toDelete: NodeKey[] = [];
+  for (const [key, node] of graph) {
+    const hasOutgoing = node.to.size > 0;
+    const incoming = hasIncoming.has(key);
+    if (!hasOutgoing && !incoming) {
+      toDelete.push(key);
+    }
+  }
+
+  // 4. Remove these nodes from the graph
+  for (const key of toDelete) {
+    graph.delete(key);
+  }
+}
+
+export function convertToSankeyData(
+  graph: Graph,
+  toolTipInfoMap: TooltipInfoMap,
+): SankeyData {
+  const nodes = Array.from(graph, ([key, data]) => ({
+    key,
+    name: data.labelKey
+      ? t(data.labelKey, data.labelParams)
+      : (data.name ?? key),
+    percentageLabel: data.percentageLabel ?? '',
+    color: data.color ?? undefined,
+  }));
+  const links = Array.from(graph).flatMap(([key, data]) =>
+    Array.from(data.to, ([targetKey, value]) => {
+      const tooltipInfo = toolTipInfoMap.get(key)?.get(targetKey) ?? [];
+
+      tooltipInfo.sort((a, b) => b.value - a.value);
+
+      let color: string | undefined;
+      const sourceLayersWithOwnColor: readonly GraphLayer[] = [
+        GraphLayers.IncomePayee,
+        GraphLayers.IncomeCategory,
+        GraphLayers.Account,
+        GraphLayers.CategoryGroup,
+      ];
+      const targetLayersWithTargetColor: readonly GraphLayer[] = [
+        GraphLayers.Category,
+        GraphLayers.Budget,
+      ];
+
+      if (
+        isGraphLayer(data.type) &&
+        sourceLayersWithOwnColor.includes(data.type)
+      ) {
+        color = data.color;
+      } else if (
+        isGraphLayer(data.type) &&
+        targetLayersWithTargetColor.includes(data.type)
+      ) {
+        const targetNode = graph.get(targetKey);
+        color = targetNode ? targetNode.color : undefined;
+      }
+
+      // Specific color overrides
+      if (targetKey === SpecialNodeKeys.LastMonthOverspent) {
+        color = graph.get(SpecialNodeKeys.LastMonthOverspent)?.color;
+      }
+      if (targetKey.endsWith(SpecialNodeKeys.NegativeSuffix)) {
+        color = graph.get(targetKey)?.color;
+      }
+      if (targetKey === SpecialNodeKeys.ToBudget) {
+        color = graph.get(SpecialNodeKeys.ToBudget)?.color;
+      }
+      if (targetKey === SpecialNodeKeys.ForNextMonth) {
+        color = graph.get(SpecialNodeKeys.ForNextMonth)?.color;
+      }
+      if (data.isNegative) {
+        color = data.color;
+      }
+
+      return {
+        source: nodes.findIndex(n => n.key === key) ?? -1,
+        target: nodes.findIndex(n => n.key === targetKey) ?? -1,
+        value,
+        tooltipInfo,
+        color: color ?? undefined,
+      };
+    }),
+  );
+
+  return {
+    nodes,
+    links,
+  };
+}
+
+// ---------- Report options (desktop-client's Sankey.tsx) ----------
+
+export type GraphMode = 'budgeted' | 'spent';
+export type LayerDirection = 'from' | 'to';
+export type LayerRange = { from: GraphLayer; to: GraphLayer };
+
+/** 1e5 is the sentinel for "All". */
+export const TOP_N_OPTIONS = [1e5, 10, 15, 20, 25, 30] as const;
+
+/** How many nodes per layer fit in a chart of this height. */
+export function topNNodes(cardHeight: number): number {
+  const PX_PER_NODE = 35;
+  return Math.max(2, Math.floor(cardHeight / PX_PER_NODE));
+}
+
+/** Budgeted mode has no payees; spent mode has no budget layer. */
+export function getAvailableLayers(mode: GraphMode): GraphLayer[] {
+  return GRAPH_LAYER_ORDER.filter(layer =>
+    mode === 'budgeted'
+      ? layer !== GraphLayers.IncomePayee
+      : layer !== GraphLayers.Budget,
+  );
+}
+
+export function getDefaultLayerRange(mode: GraphMode): LayerRange {
+  return {
+    from:
+      mode === 'budgeted'
+        ? GraphLayers.IncomeCategory
+        : GraphLayers.IncomePayee,
+    to: GraphLayers.Category,
+  };
+}
+
+/**
+ * Keeps `from` before `to` within the mode's layers. When one end changed,
+ * the other end moves to stay valid; otherwise it falls back to the default.
+ */
+export function normalizeLayerRange(
+  mode: GraphMode,
+  candidate: { from?: unknown; to?: unknown },
+  changedDirection?: LayerDirection,
+): LayerRange {
+  const availableLayers = getAvailableLayers(mode);
+  const fallback = getDefaultLayerRange(mode);
+  const defaultFromIndex = availableLayers.indexOf(fallback.from);
+  const defaultToIndex = availableLayers.indexOf(fallback.to);
+
+  let from =
+    isGraphLayer(candidate.from) && availableLayers.includes(candidate.from)
+      ? candidate.from
+      : fallback.from;
+  let to =
+    isGraphLayer(candidate.to) && availableLayers.includes(candidate.to)
+      ? candidate.to
+      : fallback.to;
+
+  let fromIndex = availableLayers.indexOf(from);
+  let toIndex = availableLayers.indexOf(to);
+
+  if (fromIndex >= toIndex) {
+    if (changedDirection === 'from') {
+      const adjustedToIndex = Math.min(
+        availableLayers.length - 1,
+        Math.max(fromIndex + 1, defaultToIndex),
+      );
+      to = availableLayers[adjustedToIndex] ?? fallback.to;
+    } else if (changedDirection === 'to') {
+      const adjustedFromIndex = Math.max(
+        0,
+        Math.min(toIndex - 1, defaultFromIndex),
+      );
+      from = availableLayers[adjustedFromIndex] ?? fallback.from;
+    } else {
+      from = fallback.from;
+      to = fallback.to;
+    }
+
+    fromIndex = availableLayers.indexOf(from);
+    toIndex = availableLayers.indexOf(to);
+  }
+
+  if (fromIndex >= toIndex) {
+    return fallback;
+  }
+
+  return { from, to };
+}
+
+/** Layers selectable for one end, given the other end. */
+export function getLayerMenuItems(
+  mode: GraphMode,
+  direction: LayerDirection,
+  otherLayer: GraphLayer,
+): GraphLayer[] {
+  const availableLayers = getAvailableLayers(mode);
+  const otherIndex = availableLayers.indexOf(otherLayer);
+  if (otherIndex === -1) {
+    return [];
+  }
+  return direction === 'from'
+    ? availableLayers.slice(0, otherIndex)
+    : availableLayers.slice(otherIndex + 1);
+}

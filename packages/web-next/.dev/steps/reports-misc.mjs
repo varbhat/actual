@@ -1,0 +1,44 @@
+import { openDemo, go } from './lib.mjs';
+async function nav(page, p) {
+  await go(page, p); await page.waitForURL(new RegExp(p.replace(/\//g, '\\/')), { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(3000);
+}
+export default async ({ page, shot, base }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.waitForTimeout(2000);
+  await nav(page, '/reports/balance-forecast');
+  await page.getByLabel('Y-axis').selectOption('Zero-Based').catch(e => console.log('yaxis', e.message));
+  await page.waitForTimeout(2000);
+  await shot('rep-forecast');
+  await page.mouse.wheel(0, 900); await page.waitForTimeout(500);
+  await shot('rep-forecast-contrib');
+  await page.getByLabel('Forecast range').selectOption('custom').catch(e => console.log('range', e.message));
+  await page.waitForTimeout(1500);
+  await page.mouse.wheel(0, -2000); await page.waitForTimeout(300);
+  await shot('rep-forecast-custom');
+  await nav(page, '/reports/net-worth');
+  await page.getByLabel('Change interval').selectOption('Weekly').catch(e => console.log('nw', e.message));
+  await page.waitForTimeout(2500);
+  await shot('rep-networth-weekly');
+  await nav(page, '/reports/budget-analysis');
+  await page.getByLabel('Show categories').uncheck().catch(e => console.log('ba', e.message));
+  await page.waitForTimeout(2000);
+  await shot('rep-budget-analysis');
+  await nav(page, '/reports/sankey');
+  await page.getByLabel('Change category sort order').selectOption('global').catch(e => console.log('sk', e.message));
+  await page.getByLabel('Show as percentages').check().catch(e => console.log('sk2', e.message));
+  await page.waitForTimeout(2500);
+  await shot('rep-sankey');
+  await nav(page, '/reports');
+  await page.waitForTimeout(1500);
+  const tabs = async () => (await page.getByRole('navigation', { name: 'Dashboards' }).getByRole('link').allInnerTexts());
+  console.log('tabs before', JSON.stringify(await tabs()));
+  await page.getByRole('button', { name: 'New dashboard' }).click(); await page.waitForTimeout(2000);
+  console.log('tabs new', JSON.stringify(await tabs()));
+  await page.getByRole('button', { name: 'Dashboard menu' }).click(); await page.waitForTimeout(400);
+  await shot('rep-dash-menu');
+  await page.getByRole('menuitem', { name: 'Move left' }).click(); await page.waitForTimeout(2000);
+  console.log('tabs moved', JSON.stringify(await tabs()));
+  console.log('errors', JSON.stringify(errors));
+};

@@ -21,11 +21,9 @@ These come from `CODE_REVIEW_GUIDELINES.md` and are non-negotiable unless the PR
 
 ## React patterns
 
-- React Compiler is on in `desktop-client`. Don't add manual `useCallback` / `useMemo` / `React.memo` unless a non-compiled dependency genuinely needs a stable identity. Flag unnecessary memoization as a Suggestion.
-- Use `<Link>` from the router, not `<a>` tags.
-- Hooks must come from the project's wrappers:
-  - `useNavigate`, etc. from `src/hooks` (not `react-router-dom`).
-  - `useDispatch`, `useSelector`, `useStore` from `src/redux` (not `react-redux`).
+- The web client (`packages/web-next`, `@actual-app/web`) does not use React Compiler. Memoize only where it matters (expensive derivations, identities passed to memoized children or effect dependencies); flag gratuitous memoization as a Suggestion.
+- Use `<Link>` from `@tanstack/react-router`, not `<a>` tags, for in-app navigation.
+- Reuse the shared UI primitives in `packages/web-next/src/components/ui/` and helpers in `src/lib/` (imported through the `#components/*` / `#lib/*` aliases) before adding new ones.
 - Avoid nested component definitions inside other components (unstable identities).
 
 ## Imports
@@ -33,7 +31,7 @@ These come from `CODE_REVIEW_GUIDELINES.md` and are non-negotiable unless the PR
 - `import { v4 as uuidv4 } from 'uuid';` — never the default `uuid` import.
 - No direct color imports; use the theme.
 - No `@actual-app/web/*` imports inside `loot-core`.
-- Import order: React → built-ins → external → actual packages (`loot-core`, `@actual-app/components`) → parent → sibling → index. Keep blank lines between groups. Lint enforces this; flag violations as Suggestions.
+- Import order: React → built-ins → external → actual packages (`@actual-app/core`) → parent → sibling → index. Keep blank lines between groups. Lint enforces this; flag violations as Suggestions.
 
 ## Internationalization
 
@@ -48,7 +46,7 @@ These come from `CODE_REVIEW_GUIDELINES.md` and are non-negotiable unless the PR
 
 - Minimize mocks. Real implementations > stubs for unit and component tests. Only mock genuinely impractical dependencies (external network, filesystem in unit context).
 - Vitest globals (`describe`, `it`, `expect`, `beforeEach`) are fine — no need to import them.
-- E2E lives in `packages/desktop-client/e2e/`. Page models in `e2e/page-models/` should be reused, not duplicated.
+- Web client unit tests are `*.test.ts` files next to the module in `packages/web-next/src/` (run with `yarn workspace @actual-app/web run test`).
 
 ## Platform-specific code
 
@@ -65,13 +63,12 @@ Verify and flag misses as Important.
 
 - `packages/loot-core/src/server/migrations/` — schema migrations. Must be idempotent; flag any that aren't, and any that drop or rewrite data without a backfill story. **Critical** by default.
 - `packages/loot-core/src/server/budget/` — budget math. Off-by-one or rounding errors here directly cost users money in their reports. Read carefully.
-- `packages/desktop-client/src/components/budget/` — main UI surface. Re-render patterns and selector usage matter here.
+- `packages/web-next/src/features/budget/` — main UI surface. Re-render patterns and query usage matter here.
 - `packages/sync-server/` — server-side; review CRDT / sync changes carefully for ordering and race conditions.
-- `packages/desktop-client/e2e/*-snapshots/` — VRT snapshots. If the PR updates these, the diff itself is the review: open the new PNG, confirm the visual change matches the PR's stated intent.
 
 ## What to skip
 
-- Generated files: `packages/component-library/src/icons/` (auto-generated; don't review).
+- Generated files: `packages/web-next/src/routeTree.gen.ts` (TanStack Router; don't review).
 - Build artifacts: `*/dist`, `*/build`, `*/lib-dist` (shouldn't be in PRs).
 - Translation source files: don't review machine-generated translations word by word.
 

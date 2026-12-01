@@ -1,5 +1,5 @@
 **/node_modules
-packages/desktop-client/locale
+packages/web-next/.dev
 .git
 .lage
 .pnp.*

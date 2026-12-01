@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": true,
+    "emitDeclarationOnly": true,
+    "strict": false,
+    "strictNullChecks": true,
+    "noUnusedLocals": true,
+    "outDir": "build/ts",
+    "rootDir": ".",
+    "tsBuildInfoFile": "build/ts/.tsbuildinfo",
+    "jsx": "react-jsx",
+    "paths": { "#*": ["./src/*"] },
+    "plugins": [{ "name": "typescript-strict-plugin", "paths": ["."] }]
+  },
+  "references": [{ "path": "../loot-core" }],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.mts"],
+  "exclude": ["node_modules", "build", "public", "e2e"]
+}

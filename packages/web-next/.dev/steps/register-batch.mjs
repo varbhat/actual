@@ -1,0 +1,57 @@
+import { go, openDemo } from './lib.mjs';
+
+export default async ({ page, shot, base }) => {
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.locator('a[href^="/accounts/"]').first().click();
+  await page.waitForTimeout(1500);
+  const boxes = page.getByRole('checkbox', { name: 'Select transaction' });
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await page.keyboard.press('n');
+  await page.getByRole('radio', { name: 'Append' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill(' #batch');
+  await shot('reg-notes-dialog');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await page.waitForTimeout(1000);
+  await shot('reg-notes-applied');
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.waitForTimeout(300);
+  await shot('reg-more-menu');
+  await page.keyboard.press('Escape');
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await page.keyboard.press('f');
+  await page.waitForTimeout(1000);
+  await shot('reg-show');
+  await page.getByRole('button', { name: 'Stop showing selected transactions' }).click();
+  await page.waitForTimeout(800);
+  await page.getByRole('checkbox', { name: 'Select transaction' }).nth(2).check();
+  await page.keyboard.press('s');
+  await page.waitForTimeout(800);
+  await shot('reg-link-schedule');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.waitForTimeout(300);
+  await page.keyboard.press('m');
+  await page.waitForTimeout(500);
+  await page.getByRole('radio', { name: 'Deposit' }).click();
+  await page.getByRole('textbox', { name: 'Amount' }).fill('12.5');
+  await shot('reg-amount');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await page.waitForTimeout(1000);
+  await shot('reg-amount-applied');
+  // unlock reconciled? toggle split collapse via View
+  await page.getByRole('button', { name: 'View' }).click();
+  await page.getByText('Collapse split transactions').click();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(600);
+  await shot('reg-collapsed');
+  // right-click a transfer row if any
+  await page.getByRole('searchbox').or(page.getByPlaceholder(/Search/)).first().fill('Transfer');
+  await page.waitForTimeout(1200);
+  const row = page.locator('[role=row][aria-selected]').first();
+  await row.click({ button: 'right' });
+  await page.waitForTimeout(300);
+  await shot('reg-ctx');
+};

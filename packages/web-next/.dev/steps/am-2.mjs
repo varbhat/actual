@@ -1,0 +1,53 @@
+import { openDemo, go } from './lib.mjs';
+const T = { timeout: 1500 };
+export default async ({ page, shot, base }) => {
+  const tag = process.env.TAG ?? 'l';
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  await page.getByRole('link', { name: 'Accounts' }).click({ timeout: 10000 }).catch(() => go(page, '/accounts'));
+  await page.waitForTimeout(1500);
+  await page.getByText('Bank of America', { exact: true }).first().click({ timeout: 15000 });
+  await page.waitForTimeout(1500);
+  await shot(`am-register-${tag}`);
+  const sched = page.getByRole('button', { name: /^Scheduled transaction / }).first();
+  if (await sched.isVisible().catch(() => false)) {
+    await sched.click();
+    await page.waitForTimeout(600);
+    await shot(`am-schedmenu-${tag}`);
+    await page.getByRole('button', { name: 'Post transaction today' }).click(T);
+    await page.waitForTimeout(1200);
+    await shot(`am-posted-${tag}`);
+    await page.waitForTimeout(800);
+  } else console.log('no scheduled rows');
+  await page.getByRole('button', { name: 'More actions' }).click(T);
+  await page.waitForTimeout(500);
+  await shot(`am-regmenu-${tag}`);
+  await page.getByRole('button', { name: /running balance/ }).click(T);
+  await page.waitForTimeout(1000);
+  console.log(await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.includes('register-view'))));
+  await shot(`am-runbal-${tag}`);
+  // swipe-delete first card -> undo toast
+  const card = page.locator('section button[aria-pressed], section .relative > button').nth(0);
+  // editor: future date -> Schedule
+  await go(page, '/transactions/new');
+  await page.waitForTimeout(1200);
+  for (const k of ['1', '0', '0', '0']) await page.getByRole('button', { name: k, exact: true }).click(T);
+  await page.getByRole('button', { name: 'Done' }).click(T);
+  await page.locator('input[type=date]').fill('2027-03-15');
+  await page.waitForTimeout(400);
+  await shot(`am-editor-sched-${tag}`);
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click(T);
+  await page.waitForTimeout(600);
+  await shot(`am-convert-${tag}`);
+  await page.getByRole('button', { name: 'Convert to Schedule' }).last().click(T);
+  await page.waitForTimeout(1500);
+  await shot(`am-after-convert-${tag}`);
+  console.log('url', page.url());
+  await go(page, '/budget');
+  await page.waitForTimeout(1500);
+  await shot(`am-banner-${tag}`);
+  await page.getByRole('button', { name: 'Categorize' }).click(T).catch(() => console.log('no banner'));
+  await page.waitForTimeout(1200);
+  await shot(`am-uncat-${tag}`);
+};

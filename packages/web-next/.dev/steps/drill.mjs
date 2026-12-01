@@ -1,0 +1,22 @@
+import { openDemo, go } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await go(page, '/budget/2026-11'); await page.waitForTimeout(2000);
+  const row = page.getByRole('row').filter({ hasText: /^Food/ }).first();
+  await row.getByRole('cell').nth(2).locator('span').first().click();
+  await page.waitForTimeout(1200);
+  await page.getByRole('button', { name: 'View in register' }).click();
+  await page.waitForTimeout(2500);
+  console.log('url', page.url());
+  const rows = page.locator('[role=row][aria-selected]');
+  console.log('rows', await rows.count());
+  console.log('first rows', JSON.stringify((await rows.allInnerTexts()).slice(0, 3).map(r => r.replace(/\n/g, ' | '))));
+  await shot('drill');
+  await go(page, '/budget/2026-11'); await page.waitForTimeout(1500);
+  await page.getByRole('button', { name: 'Usual Expenses', exact: true }).first().click();
+  await page.waitForTimeout(500);
+  console.log('overwrite btn', await page.getByRole('button', { name: 'Overwrite with templates' }).count());
+  console.log('errors', JSON.stringify(errors));
+};

@@ -5,7 +5,7 @@ import { checkPrDescription, MAX_WORDS } from './check.mjs';
 const read = path =>
   fs.readFileSync(new URL(`../../../../${path}`, import.meta.url), 'utf-8');
 const template = read('.github/PULL_REQUEST_TEMPLATE.md');
-const APP_FILE = 'packages/desktop-client/src/components/Foo.tsx';
+const APP_FILE = 'packages/web-next/src/components/Foo.tsx';
 
 function fill(sections) {
   let body = template;
@@ -112,14 +112,14 @@ describe('checkPrDescription', () => {
     expect(check(fill(summary))).toEqual(noProof);
     for (const appFile of [
       'packages/loot-core/src/a.ts',
-      'packages/desktop-client/src/fonts.scss',
+      'packages/web-next/src/fonts.scss',
     ]) {
       expect(check(fill(summary), [appFile])).toEqual(noProof);
     }
     for (const exempt of [
       'packages/docs/src/a.tsx',
-      'packages/desktop-client/src/Foo.test.tsx',
-      'packages/desktop-client/e2e/page-models/a.ts',
+      'packages/web-next/src/Foo.test.tsx',
+      'packages/web-next/e2e/page-models/a.ts',
       'packages/loot-core/vitest.config.ts',
       'packages/loot-core/README.md',
       '.github/workflows/a.yml',

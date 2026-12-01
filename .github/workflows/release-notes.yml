@@ -80,7 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(gh api "repos/${GITHUB_REPOSITORY}/contents/packages/desktop-client/package.json?ref=release" --jq '.content' | base64 -d | jq -r .version)
+          version=$(gh api "repos/${GITHUB_REPOSITORY}/contents/packages/web-next/package.json?ref=release" --jq '.content' | base64 -d | jq -r .version)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "notes_branch=release-notes/$version" >> "$GITHUB_OUTPUT"
 

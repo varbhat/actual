@@ -1,0 +1,24 @@
+import { openDemo } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.getByText('Reports', { exact: true }).last().click(); await page.waitForTimeout(2000);
+  await page.getByText('Net worth', { exact: true }).first().click(); await page.waitForTimeout(2500);
+  await page.getByRole('button', { name: /^Filter$/ }).first().click(); await page.waitForTimeout(800);
+  await page.locator('select').first().selectOption('category').catch(e => console.log('sel', e.message.slice(0, 80)));
+  await page.waitForTimeout(500);
+  const btn = page.locator('[data-position] button[aria-haspopup=dialog]').first();
+  console.log('picker button', await btn.count());
+  await btn.click(); await page.waitForTimeout(1000);
+  await shot('mfp-open');
+  const items = page.locator('.fixed.inset-0 li button');
+  const n = await items.count();
+  const last = items.nth(n - 1);
+  const label = await last.innerText();
+  await last.scrollIntoViewIfNeeded(); await last.click(); await page.waitForTimeout(800);
+  console.log('items', n, 'picked', JSON.stringify(label), 'picker still open', await page.locator('.fixed.inset-0.z-\\[460\\]').count(), 'filter popover open', await page.locator('[data-position]').count());
+  await page.getByRole('button', { name: 'Apply' }).click().catch(() => {}); await page.waitForTimeout(1200);
+  console.log('chips', JSON.stringify(await page.getByRole('button', { name: 'Remove filter' }).locator('..').allInnerTexts()));
+  await shot('mfp-after');
+  console.log('errors', JSON.stringify(errors));
+};

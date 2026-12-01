@@ -5,7 +5,6 @@ export default defineConfig({
     projects: [
       'bin/vitest.config.mts',
       'packages/*/vitest.config.{ts,mts}',
-      'packages/component-library/vitest.web.config.ts',
       {
         extends: 'packages/loot-core/vitest.web.config.ts',
         test: { name: 'loot-core-web', dir: 'packages/loot-core' },

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# dk <cmd...>: run a command in node:24 with the repo mounted at the same path, as the host user
+R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+exec docker run --rm -i -u 1000:1000 -e HOME=/tmp/home -v "$R":"$R" -w "$R" ${DK_ARGS:-} ${DK_IMAGE:-node:24-bookworm-slim} bash -lc "mkdir -p /tmp/home; $*"

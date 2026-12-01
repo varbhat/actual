@@ -1,6 +1,6 @@
 name: News feed check
 
-# The in-app notifications feed (packages/desktop-client/src/data/news.json) is
+# The in-app notifications feed (packages/web-next/src/data/news.json) is
 # generated from the blog and committed so it can be reviewed. autofix.ci
 # regenerates it on every PR; this check fails the PR if the committed copy is
 # still out of date (for example if autofix was skipped).
@@ -9,7 +9,7 @@ on:
   pull_request:
     paths:
       - 'packages/docs/blog/**'
-      - 'packages/desktop-client/src/data/news.json'
+      - 'packages/web-next/src/data/news.json'
       - 'packages/ci-actions/src/news-feed/**'
       - 'packages/ci-actions/bin/generate-news-feed.ts'
       - '.github/workflows/news-feed-check.yml'
@@ -38,9 +38,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          if ! git diff --quiet -- packages/desktop-client/src/data/news.json; then
-            git --no-pager diff -- packages/desktop-client/src/data/news.json
-            echo "::error file=packages/desktop-client/src/data/news.json::news.json is out of date. Run \`yarn generate:news-feed\` and commit the result (autofix.ci normally does this for you)."
+          if ! git diff --quiet -- packages/web-next/src/data/news.json; then
+            git --no-pager diff -- packages/web-next/src/data/news.json
+            echo "::error file=packages/web-next/src/data/news.json::news.json is out of date. Run \`yarn generate:news-feed\` and commit the result (autofix.ci normally does this for you)."
             exit 1
           fi
 

@@ -1,0 +1,20 @@
+import { openDemo, go } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text().slice(0, 200)));
+  await openDemo(page, base);
+  await go(page, '/budget'); await page.waitForTimeout(1500);
+  const group = page.getByText('Usual Expenses', { exact: true }).first();
+  await group.hover(); await page.waitForTimeout(300);
+  await shot('addcat-hover');
+  const btn = page.getByRole('row').filter({ hasText: 'Usual Expenses' }).getByRole('button', { name: 'Category', exact: true });
+  console.log('add buttons:', await btn.count());
+  await btn.click(); await page.waitForTimeout(500);
+  await shot('addcat-open');
+  await page.getByPlaceholder('New category').fill('Pets'); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: 'OK' }).click(); await page.waitForTimeout(1500);
+  console.log('Pets rows:', await page.getByText('Pets', { exact: true }).count());
+  await shot('addcat-after');
+  console.log('errors', JSON.stringify(errors));
+};

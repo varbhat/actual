@@ -1,0 +1,27 @@
+# Build output and files staged into public/ by vite.config.mts
+build
+build-stats
+public/data
+public/kcab
+public/sql-wasm.wasm
+public/data-file-index.txt
+
+# Tool caches
+node_modules
+.tanstack
+.impeccable/hook.cache.json
+
+# Test output
+test-results
+playwright-report
+
+# Local dev artifacts (keep the .dev/bin and .dev/steps tooling)
+.dev/shots/
+.dev/*.log
+
+# Translation catalogues (src/lib/i18n.ts loads locale/*.json when present)
+locale
+
+# Checks against the maintainer's own deployment (kept local).
+.dev/steps/live.mjs
+.dev/steps/installable.mjs

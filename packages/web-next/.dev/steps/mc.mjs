@@ -1,0 +1,26 @@
+import { openDemo, go } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await go(page, '/settings'); await page.waitForTimeout(1200);
+  await page.getByRole('button', { name: 'Show experimental features' }).click();
+  await page.getByText('Monte Carlo report').click(); await page.waitForTimeout(800);
+  await go(page, '/reports'); await page.waitForTimeout(2000);
+  await page.getByRole('button', { name: /Add widget/ }).click(); await page.waitForTimeout(300);
+  await page.getByRole('menuitem', { name: 'Monte Carlo analysis' }).click(); await page.waitForTimeout(3000);
+  const card = page.getByRole('button', { name: 'Monte Carlo analysis', exact: true }).last();
+  await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(500);
+  await shot('mc-card');
+  await card.click(); await page.waitForTimeout(3000);
+  await shot('mc-page');
+  await page.getByRole('tab', { name: 'Spending' }).click(); await page.waitForTimeout(300);
+  const spend = page.getByRole('textbox').filter({ hasText: '' });
+  await shot('mc-spending');
+  await page.getByRole('tab', { name: 'Simulation runs' }).click(); await page.waitForTimeout(800);
+  await page.getByRole('cell', { name: 'Worst run' }).click(); await page.waitForTimeout(1500);
+  await shot('mc-runs');
+  await page.getByRole('tab', { name: 'Cashflow' }).click(); await page.waitForTimeout(1500);
+  await shot('mc-cashflow');
+  console.log('errors', JSON.stringify(errors));
+};

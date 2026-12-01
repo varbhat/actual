@@ -1,0 +1,21 @@
+import { openDemo, go } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await go(page, '/settings'); await page.waitForTimeout(1500);
+  const sw = page.getByRole('switch', { name: 'Hide decimal places' });
+  console.log('switch before', await sw.isChecked());
+  await sw.click({ force: true }); await page.waitForTimeout(1200);
+  console.log('switch after', await page.getByRole('switch', { name: 'Hide decimal places' }).isChecked());
+  await page.getByRole('switch', { name: 'Hide decimal places' }).scrollIntoViewIfNeeded();
+  await shot('seg-settings');
+  await page.getByRole('switch', { name: 'Hide decimal places' }).click({ force: true }); await page.waitForTimeout(800);
+  await go(page, '/reports/net-worth'); await page.waitForTimeout(2000);
+  await page.getByText('Stacked', { exact: true }).click(); await page.waitForTimeout(1000);
+  console.log('stacked checked', await page.getByRole('radio', { name: 'Stacked' }).isChecked());
+  await shot('seg-networth');
+  await go(page, '/budget'); await page.waitForTimeout(1500);
+  await shot('seg-budget');
+  console.log('errors', JSON.stringify(errors));
+};

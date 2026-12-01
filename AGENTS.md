@@ -31,9 +31,6 @@ yarn start
 
 # Start with sync server
 yarn start:server-dev
-
-# Start desktop app development
-yarn start:desktop
 ```
 
 ### Important Rules
@@ -84,37 +81,34 @@ The core application logic that runs on any platform.
   yarn test
   ```
 
-#### 2. **desktop-client** (`packages/desktop-client/` - aliased as `@actual-app/web`)
+#### 2. **web-next** (`packages/web-next/` - package name `@actual-app/web`)
 
-The React-based UI for web and desktop.
+The React web client (desktop and mobile layouts in one app). The directory
+keeps its `web-next` name; the package is `@actual-app/web`, which the
+sync-server serves.
 
-- React components using functional programming patterns
-- E2E tests using Playwright
-- Vite for bundling
+- React 19, TanStack Router (file routes in `src/routes/`, generated
+  `src/routeTree.gen.ts`), TanStack Query, Mantine and Tailwind CSS
+- Code lives in `src/features/<area>/`, shared UI in `src/components/`,
+  helpers in `src/lib/`; import them through the `#features/*`,
+  `#components/*` and `#lib/*` aliases
+- Boots the loot-core backend in a web worker (see `vite.config.mts`)
+- Vitest unit tests (`src/**/*.test.ts`)
 - Commands:
 
   ```bash
-  # Development
-  yarn workspace @actual-app/web start:browser
+  # Development (also rebuilds the loot-core worker in watch mode)
+  yarn start          # port 3001; `yarn workspace @actual-app/web start` uses 3101
 
-  # Build
+  # Build (to packages/web-next/build)
   yarn workspace @actual-app/web build
 
-  # E2E tests
-  yarn workspace @actual-app/web e2e
-
-  # Visual regression tests
-  yarn workspace @actual-app/web vrt
+  # Unit tests / typecheck
+  yarn workspace @actual-app/web run test
+  yarn workspace @actual-app/web run typecheck
   ```
 
-#### 3. **desktop-electron** (`packages/desktop-electron/`)
-
-Electron wrapper for the desktop application.
-
-- Window management and native OS integration
-- E2E tests for Electron-specific features
-
-#### 4. **api** (`packages/api/` - aliased as `@actual-app/api`)
+#### 3. **api** (`packages/api/` - aliased as `@actual-app/api`)
 
 Public API for programmatic access to Actual.
 
@@ -133,9 +127,10 @@ Public API for programmatic access to Actual.
   yarn test
   ```
 
-#### 5. **sync-server** (`packages/sync-server/` - aliased as `@actual-app/sync-server`)
+#### 4. **sync-server** (`packages/sync-server/` - aliased as `@actual-app/sync-server`)
 
-Synchronization server for multi-device support.
+Synchronization server for multi-device support. Also serves the built web
+client (`@actual-app/web`).
 
 - Express-based server
 - Currently transitioning to TypeScript (mostly JavaScript)
@@ -144,26 +139,19 @@ Synchronization server for multi-device support.
   yarn workspace @actual-app/sync-server start
   ```
 
-#### 6. **component-library** (`packages/component-library/` - aliased as `@actual-app/components`)
-
-Reusable React UI components.
-
-- Shared components like Button, Input, Menu, etc.
-- Theme system and design tokens
-- Icons (375+ icons in SVG/TSX format)
-
-#### 7. **crdt** (`packages/crdt/` - aliased as `@actual-app/crdt`)
+#### 5. **crdt** (`packages/crdt/` - aliased as `@actual-app/crdt`)
 
 CRDT (Conflict-free Replicated Data Type) implementation for data synchronization.
 
 - Protocol buffers for serialization
 - Core sync logic
 
-#### 8. **plugins-service** (`packages/plugins-service/`)
+#### 6. **plugins-service** (`packages/plugins-service/`)
 
-Service for handling plugins/extensions.
+Service worker for handling plugins/extensions. The web client does not use
+it yet.
 
-#### 9. **eslint-plugin-actual** (`packages/eslint-plugin-actual/`)
+#### 7. **eslint-plugin-actual** (`packages/eslint-plugin-actual/`)
 
 Custom ESLint rules specific to Actual.
 
@@ -172,10 +160,8 @@ Custom ESLint rules specific to Actual.
 - `prefer-logger-over-console`: Enforces using logger instead of console in `packages/loot-core/`
 - `typography`: Typography rules
 - `prefer-if-statement`: Prefers explicit if statements
-- `no-color-literals`, `no-raw-color-variables`, `theme-token-roles`: Keep colors
-  on theme tokens used for their role
 
-#### 10. **docs** (`packages/docs/`)
+#### 8. **docs** (`packages/docs/`)
 
 Documentation website built with Docusaurus.
 
@@ -214,24 +200,13 @@ yarn test:debug
 yarn workspace @actual-app/core run test
 ```
 
-**E2E Tests (Playwright)**
+**Browser checks (Playwright)**
 
-```bash
-# Run E2E tests for web
-yarn e2e
-
-# Desktop Electron E2E (includes full build)
-yarn e2e:desktop
-
-# Visual regression tests
-yarn vrt
-
-# Visual regression in Docker (consistent environment)
-yarn vrt:docker
-
-# Run E2E tests for a specific package
-yarn workspace @actual-app/web e2e
-```
+The web client has no Playwright suite in CI. `packages/web-next/e2e/shoot.mjs`
+is a local helper that drives a running dev server through a Playwright
+server and takes screenshots:
+`node packages/web-next/e2e/shoot.mjs <steps.mjs> [outDir]` (see the file for
+the `WEBNEXT_URL` and `PW_WS` settings).
 
 **Testing Best Practices:**
 
@@ -253,12 +228,14 @@ TypeScript configuration uses:
 ### 4. Internationalization (i18n)
 
 Use the `Trans` component (and translated strings) for user-facing text.
-Regenerate i18n files with `yarn generate:i18n`.
+Translations come from the
+[translations repo](https://github.com/actualbudget/translations): the web
+client loads `packages/web-next/locale/*.json` when present (CI clones it there).
 
 ### 5. Financial Number Typography
 
-Wrap standalone financial numbers with `FinancialText` (or `styles.tnum` where
-wrapping isn't possible).
+Format amounts with the helpers in `packages/web-next/src/lib/format.ts` and
+give standalone financial numbers tabular figures (the `tabular-nums` class).
 
 ### 6. UI Design (impeccable skill)
 
@@ -293,7 +270,8 @@ directory (e.g. `.claude/skills/impeccable/`) is missing, install it with
 
 **React Patterns:**
 
-- The project uses **React Compiler** (`babel-plugin-react-compiler`) in all app packages with React code (desktop-client, component-library). The compiler auto-memoizes component bodies, so you can omit manual `useCallback`, `useMemo`, and `React.memo` when adding or refactoring code; prefer inline callbacks and values unless a stable identity is required by a non-compiled dependency.
+- The web client does **not** use React Compiler; memoize only where it matters
+  (expensive derivations, identities passed to effects or memoized children).
 - Avoid unstable nested components
 
 **JSX Style:**
@@ -382,8 +360,9 @@ describe('ComponentName', () => {
 - `packages/*/lib-dist/` - Built output
 - `packages/*/dist/` - Built output
 - `packages/*/build/` - Built output
-- `packages/desktop-client/playwright-report/` - Test reports
-- `packages/desktop-client/test-results/` - Test results
+- `packages/web-next/build-stats/` - Bundle stats
+- `packages/web-next/public/{kcab,data}/` - Backend files staged by `vite.config.mts`
+- `packages/web-next/src/routeTree.gen.ts` - Generated by TanStack Router (committed, don't edit)
 - `.lage/` - Lage task runner cache (improves test performance)
 
 ### Key Source Directories
@@ -392,11 +371,10 @@ describe('ComponentName', () => {
 - `packages/loot-core/src/server/` - Server-side core logic
 - `packages/loot-core/src/shared/` - Shared utilities
 - `packages/loot-core/src/types/` - Type definitions
-- `packages/desktop-client/src/components/` - React components
-- `packages/desktop-client/src/hooks/` - Custom React hooks
-- `packages/desktop-client/e2e/` - End-to-end tests
-- `packages/component-library/src/` - Reusable components
-- `packages/component-library/src/icons/` - Icon components (auto-generated, don't edit)
+- `packages/web-next/src/features/` - Web client screens, by area
+- `packages/web-next/src/components/` - Shared web client UI (shell, ui, charts, pickers)
+- `packages/web-next/src/lib/` - Web client helpers (backend calls, formatting, prefs)
+- `packages/web-next/src/routes/` - TanStack Router file routes
 - `packages/docs/docs/` - Documentation source files (Markdown)
 - `packages/docs/docs/contributing/` - Developer documentation
 
@@ -408,8 +386,8 @@ describe('ComponentName', () => {
 # Run all tests across all packages (recommended)
 yarn test
 
-# E2E test for a specific file
-yarn workspace @actual-app/web run playwright test accounts.test.ts --browser=chromium
+# Web client unit tests only
+yarn workspace @actual-app/web run test
 ```
 
 ### Building for Production
@@ -417,9 +395,6 @@ yarn workspace @actual-app/web run playwright test accounts.test.ts --browser=ch
 ```bash
 # Browser build
 yarn build:browser
-
-# Desktop build
-yarn build:desktop
 
 # API build
 yarn build:api
@@ -437,14 +412,11 @@ TypeScript uses project references. Run `yarn typecheck` from root to check all 
 ```bash
 # Run tests in debug mode (without parallelization)
 yarn test:debug
-
-# Run specific E2E test with headed browser
-yarn workspace @actual-app/web run playwright test --headed --debug accounts.test.ts
 ```
 
 ### Working with Icons
 
-Icons in `packages/component-library/src/icons/` are auto-generated. Don't manually edit them.
+The web client uses [`lucide-react`](https://lucide.dev) icons.
 
 ## Troubleshooting
 
@@ -465,17 +437,16 @@ Run `yarn lint` to check. All rules — including the custom `actual/*` rules
 
 1. Check if test is running in correct environment (node vs web)
 2. For Vitest: check `vitest.config.ts` or `vitest.web.config.ts`
-3. For Playwright: check `playwright.config.ts`
-4. Ensure mock minimization - prefer real implementations
-5. **Lage cache issues**: Clear cache with `rm -rf .lage` if tests behave unexpectedly
-6. **Tests continue on error**: With `--continue` flag, all packages run even if one fails
+3. Ensure mock minimization - prefer real implementations
+4. **Lage cache issues**: Clear cache with `rm -rf .lage` if tests behave unexpectedly
+5. **Tests continue on error**: With `--continue` flag, all packages run even if one fails
 
 ### Import Resolution Issues
 
 1. Check `tsconfig.json` for path mappings
 2. Check package.json `exports` field (especially for loot-core)
 3. Verify platform-specific imports (`.electron`, `.api`)
-4. Use absolute imports in `desktop-client`
+4. Use the `#*` path aliases (mapped to `src/`) in `web-next`
 
 ### Build Failures
 
@@ -492,19 +463,6 @@ Run `yarn lint` to check. All rules — including the custom `actual/*` rules
 - Use `.test.ts`, `.test.tsx`, `.spec.js` extensions
 - Vitest is the test runner
 - Minimize mocking - prefer real implementations
-
-### E2E Tests
-
-- Located in `packages/desktop-client/e2e/`
-- Use Playwright test runner
-- Visual regression snapshots in `*-snapshots/` directories
-- Page models in `e2e/page-models/` for reusable page interactions
-- Mobile tests have `.mobile.test.ts` suffix
-
-### Visual Regression Tests (VRT)
-
-- Snapshots stored per test file in `*-snapshots/` directories
-- Use Docker for consistent environment: `yarn vrt:docker`
 
 ## Additional Resources
 
@@ -555,7 +513,7 @@ yarn install:server
 
 - **Node.js**: >=22
 - **Yarn**: ^4.9.1 (managed by packageManager field)
-- **Browser Targets**: Electron >= 35.0, modern browsers (see browserslist)
+- **Browser Targets**: modern browsers (see browserslist)
 
 ## Migration Notes
 
@@ -580,9 +538,9 @@ All storage is **SQLite** (file-based via `better-sqlite3`). No external databas
 
 ### Running the app
 
-- `yarn start` builds the plugins-service worker, loot-core browser backend, and starts the Vite dev server on port **3001**.
+- `yarn start` starts the web client's Vite dev server on port **3001**; it builds the loot-core browser backend in watch mode itself.
 - `yarn start:server-dev` starts both the sync server (port 5006) and the web frontend together.
-- The Vite HMR dev server serves many unbundled modules. In constrained environments, the browser may hit `ERR_INSUFFICIENT_RESOURCES`. If that happens, use `yarn build:browser` followed by serving the built output from `packages/desktop-client/build/` with proper COOP/COEP headers (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`).
+- The Vite HMR dev server serves many unbundled modules. In constrained environments, the browser may hit `ERR_INSUFFICIENT_RESOURCES`. If that happens, use `yarn build:browser` followed by serving the built output from `packages/web-next/build/` with proper COOP/COEP headers (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`).
 
 ### Lint, test, typecheck
 

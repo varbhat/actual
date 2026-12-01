@@ -1,0 +1,32 @@
+import { openDemo, go } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.waitForTimeout(1500);
+  await page.getByRole('link', { name: 'Accounts' }).last().click(); await page.waitForTimeout(1500); await shot('fa-accounts');
+  await page.getByRole('button', { name: 'More actions' }).click(); await page.waitForTimeout(400); await shot('fa-accounts-menu');
+  await page.getByRole('button', { name: 'Reorder accounts' }).click(); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'Move Ally Savings up' }).click(); await page.waitForTimeout(1200); await shot('fa-reorder');
+  console.log('first on-budget after move:', await page.locator('ul').first().locator('li').first().textContent());
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  await page.getByRole('link', { name: /Bank of America/ }).click(); await page.waitForTimeout(1500); await shot('fa-register');
+  await page.getByRole('button', { name: 'More actions' }).click(); await page.waitForTimeout(400); await shot('fa-register-menu');
+  await page.getByRole('button', { name: 'Hide reconciled transactions' }).click(); await page.waitForTimeout(500);
+  await page.getByRole('button', { name: 'More actions' }).click(); await page.waitForTimeout(300);
+  console.log('toggle now says:', await page.getByRole('button', { name: /reconciled transactions/ }).textContent());
+  await page.getByRole('button', { name: 'Rename account' }).click(); await page.waitForTimeout(400);
+  await page.getByLabel('Account name').fill('BoA Checking'); await page.getByRole('button', { name: 'Save' }).click(); await page.waitForTimeout(1000);
+  console.log('header:', await page.locator('header').first().textContent());
+  await page.getByRole('link', { name: 'Transactions' }).last().click(); await page.waitForTimeout(1500); await shot('fa-txns');
+  const show = page.getByRole('button', { name: /uncleared transactions/ });
+  console.log('uncleared row:', (await show.count()) ? await show.textContent() : 'none');
+  if (await show.count()) { await show.click(); await page.waitForTimeout(1200); await shot('fa-txns-uncleared'); await page.getByRole('button', { name: 'Remove uncleared filter' }).click(); await page.waitForTimeout(800); }
+  const card = page.locator('button[aria-pressed], section button').filter({ hasText: /\d/ }).first();
+  await card.click({ button: 'right' }); await page.waitForTimeout(500);
+  const second = page.locator('section button').filter({ hasText: /\d/ }).nth(1);
+  await second.click(); await page.waitForTimeout(400); await shot('fa-select');
+  await page.getByRole('button', { name: 'More actions' }).last().click(); await page.waitForTimeout(500); await shot('fa-bulk');
+  await page.getByRole('button', { name: 'Edit notes' }).click(); await page.waitForTimeout(600); await shot('fa-bulk-notes');
+  console.log('errors', JSON.stringify(errors));
+};

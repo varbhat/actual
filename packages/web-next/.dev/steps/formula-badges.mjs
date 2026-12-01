@@ -1,0 +1,38 @@
+import { openDemo } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.getByRole('link', { name: 'Reports' }).first().click(); await page.waitForTimeout(4000);
+  await page.getByRole('button', { name: 'Add widget' }).click();
+  await page.getByRole('menuitem', { name: 'Formula card' }).click();
+  await page.waitForTimeout(2500);
+  await page.getByText('6.00').last().click();
+  await page.waitForTimeout(4000);
+  const ed = page.locator('.cm-content').first();
+  await ed.click(); await page.keyboard.press('Control+a'); await page.keyboard.press('Backspace');
+  await page.keyboard.insertText('=BUDGET_QUERY("spent", "", "2026-01", "2026-03")');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(2500);
+  await shot('fb-typed');
+  const badge = page.locator('.cm-content span[title="spent"]').first();
+  await badge.click({ timeout: 3000 }); await page.waitForTimeout(500); await shot('fb-dim');
+  await page.getByRole('menuitemcheckbox', { name: 'budgeted' }).click();
+  await page.waitForTimeout(1500);
+  await page.locator('.cm-content span[title="2026-01"]').first().click({ timeout: 3000 });
+  await page.waitForTimeout(500); await shot('fb-month');
+  await page.getByRole('button', { name: 'Feb' }).click().catch(e => console.log('feb', e.message));
+  await page.waitForTimeout(1500);
+  console.log('doc', await ed.innerText());
+  await page.mouse.move(0, 0);
+  const box = await page.locator('.cm-content').first().boundingBox();
+  await page.mouse.move(box.x + 60, box.y + 12); await page.waitForTimeout(1500);
+  await shot('fb-hover');
+  // autocomplete open, look at style
+  await ed.click(); await page.keyboard.press('End'); await page.keyboard.type(' + SU');
+  await page.waitForTimeout(800); await shot('fb-ac');
+  await page.keyboard.press('Tab'); await page.keyboard.type('1, 2)'); await page.waitForTimeout(2000);
+  console.log('doc2', await ed.innerText());
+  await shot('fb-final');
+  console.log('errors', JSON.stringify(errors));
+};

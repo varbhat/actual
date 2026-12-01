@@ -4,6 +4,10 @@
   "trailingComma": "all",
   "arrowParens": "avoid",
   "printWidth": 80,
+  "ignorePatterns": [
+    "packages/web-next/src/routeTree.gen.ts",
+    "packages/web-next/.dev/**"
+  ],
   "experimentalSortImports": {
     "groups": [
       "react",

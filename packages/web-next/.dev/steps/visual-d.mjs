@@ -1,0 +1,22 @@
+import { openDemo } from './lib.mjs';
+import { mk } from './visual-lib.mjs';
+export default async ({ page, shot, base }) => {
+  const { s, safe, esc, nav } = mk(page, shot);
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  await safe('sched', async () => { await page.getByText('Schedules', { exact: true }).first().click(); await page.waitForTimeout(1800); await s('schedules');
+    await page.getByRole('button', { name: /Add schedule|New schedule/ }).first().click({ timeout: 6000 }); await page.waitForTimeout(800); await s('schedule-new'); await esc();
+    await page.locator('[role=row]').nth(1).click({ timeout: 6000 }); await page.waitForTimeout(800); await s('schedule-edit'); await esc(); });
+  for (const p of ['rules','payees','tags','bank-sync','settings','notifications']) await safe(p, async () => { await nav(page, '/' + p); await page.waitForTimeout(1000); await s(p); });
+  await safe('rule-new', async () => { await nav(page, '/rules'); await page.getByRole('button', { name: /Add rule|New rule|Create rule/ }).first().click({ timeout: 6000 }); await page.waitForTimeout(800); await s('rule-new'); await esc(); 
+    await page.locator('[role=row]').nth(2).click({ timeout: 6000 }); await page.waitForTimeout(800); await s('rule-edit'); await esc(); });
+  await safe('payee-ctx', async () => { await nav(page, '/payees'); await page.locator('[role=row]').nth(3).click({ button: 'right', timeout: 6000 }); await page.waitForTimeout(400); await s('payee-ctx'); await esc(); });
+  await safe('settings-scroll', async () => { await nav(page, '/settings'); for (let i = 1; i <= 4; i++) { await page.mouse.move(800, 500); await page.mouse.wheel(0, 800); await page.waitForTimeout(400); await s('settings-' + i); } });
+  await safe('cmdk', async () => { await nav(page, '/budget'); await page.keyboard.press('Control+k'); await page.waitForTimeout(500); await s('cmdk'); await page.keyboard.type('foo'); await page.waitForTimeout(400); await s('cmdk-typed'); await esc(); });
+  await safe('shortcuts', async () => { await page.mouse.click(700, 500); await esc(); await page.keyboard.press('?'); await page.waitForTimeout(600); await s('shortcuts'); await esc(); });
+  await safe('help', async () => { await page.getByRole('button', { name: /Help/ }).first().click({ timeout: 4000 }); await page.waitForTimeout(400); await s('help-menu'); await esc(); });
+  await safe('notif', async () => { await page.getByRole('button', { name: /Notifications/ }).first().click({ timeout: 4000 }); await page.waitForTimeout(600); await s('notif-btn'); await esc(); });
+  await safe('files', async () => { await page.getByText('Demo Budget').first().click({ timeout: 6000 }); await page.waitForTimeout(400);
+    await page.getByRole('menuitem', { name: /Switch|Close|Open/ }).first().click({ timeout: 4000 }); await page.waitForTimeout(2500); await s('file-manager'); });
+};

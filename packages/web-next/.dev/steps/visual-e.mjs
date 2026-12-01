@@ -1,0 +1,20 @@
+import { openDemo } from './lib.mjs';
+import { mk } from './visual-lib.mjs';
+export default async ({ page, shot, base }) => {
+  const { s, safe, esc, nav } = mk(page, shot);
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  await safe('tour', async () => { await page.getByText('Take a tour').locator('..').getByRole('button').last().click({ timeout: 2000 }); });
+  await safe('monthpicker', async () => { await page.getByRole('button', { name: /\w{3} 20\d\d/ }).first().click({ timeout: 6000 }); await page.waitForTimeout(600); await s('monthpicker'); await esc(); });
+  await safe('multi', async () => { await page.getByRole('radio', { name: '3' }).or(page.getByRole('button', { name: '3', exact: true })).first().click({ timeout: 6000 }); await page.waitForTimeout(1500); await s('multi3');
+    await page.keyboard.press('Control+Shift+P'); await page.waitForTimeout(800); await page.mouse.move(700, 890); await s('multi3-privacy'); await page.keyboard.press('Control+Shift+P');
+    await page.getByRole('radio', { name: '1' }).or(page.getByRole('button', { name: '1', exact: true })).first().click({ timeout: 6000 }); });
+  await safe('cat-goal', async () => { await page.getByText('Food', { exact: true }).first().click(); await page.getByRole('button', { name: 'Create goal' }).click({ timeout: 4000 }); await page.waitForTimeout(800); await s('goal-editor'); await esc(); });
+  await safe('sched', async () => { await nav(page, '/schedules'); await page.getByRole('button', { name: /Add new schedule/ }).click({ timeout: 6000 }); await page.waitForTimeout(800); await s('schedule-new'); await esc();
+    await page.getByText('Internet bill').click({ timeout: 6000 }); await page.waitForTimeout(800); await s('schedule-edit'); await esc(); });
+  await safe('payee-sel', async () => { await nav(page, '/payees'); await page.getByText('Kroger', { exact: true }).click({ timeout: 6000 }); await page.waitForTimeout(800); await s('payee-selected'); });
+  await safe('rule-new', async () => { await nav(page, '/rules'); await page.getByRole('button', { name: /Create rule/ }).click({ timeout: 6000 }); await page.waitForTimeout(800); await s('rule-new'); await esc(); });
+  await safe('help', async () => { await page.getByRole('button', { name: /help/i }).last().click({ timeout: 4000 }); await page.waitForTimeout(500); await s('help-menu'); await esc(); });
+  await safe('bell', async () => { await page.getByRole('button', { name: /notif/i }).first().click({ timeout: 4000 }); await page.waitForTimeout(500); await s('bell'); await esc(); });
+};

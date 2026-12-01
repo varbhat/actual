@@ -48,6 +48,6 @@ jobs:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_API_TOKEN }}
         run: |
           netlify deploy \
-            --dir packages/desktop-client/build \
+            --dir packages/web-next/build \
             --filter @actual-app/web \
             --prod

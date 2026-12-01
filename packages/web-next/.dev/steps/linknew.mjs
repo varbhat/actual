@@ -1,0 +1,25 @@
+import { openDemo } from './lib.mjs';
+export default async ({ page, shot, base }) => {
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await openDemo(page, base);
+  await page.waitForFunction(() => globalThis.__router, null, { timeout: 60000 });
+  await page.getByText('Bank of America').first().click(); await page.mouse.move(900, 860); await page.waitForTimeout(2500);
+  const rows0 = page.locator('[role=row][aria-selected]');
+  await rows0.nth(0).locator('[data-col=payee]').click(); await rows0.nth(1).locator('[data-col=payee]').click({ modifiers: ['Control'] }); await page.waitForTimeout(500);
+  console.log('selected', await page.locator('[role=row][aria-selected=true]').count());
+  await page.getByRole('button', { name: /More/ }).last().click(); await page.waitForTimeout(500);
+  await page.getByText('Link schedule', { exact: true }).click(); await page.waitForTimeout(800);
+  await page.getByRole('button', { name: 'Create new schedule' }).click(); await page.waitForTimeout(1200);
+  await shot('linknew-editor');
+  const linkedTab = await page.getByText(/Linked transactions/).first().innerText().catch(() => '?');
+  console.log('editor title', await page.getByText('Add schedule').count(), 'tab', JSON.stringify(linkedTab));
+  await page.getByRole('button', { name: 'Add', exact: true }).click(); await page.waitForTimeout(2000);
+  const icons = await page.locator('[role=row][aria-selected]').evaluateAll(rs => rs.slice(0, 3).map(r => !!r.querySelector('svg.lucide-calendar-clock, [aria-label*="schedule" i]')));
+  console.log('schedule icons on first rows', JSON.stringify(icons));
+  await shot('linknew-after');
+  await page.evaluate(() => globalThis.__router.navigate({ to: '/schedules' })); await page.waitForTimeout(2000);
+  await page.getByText('Publix').first().click(); await page.waitForTimeout(1500);
+  console.log('linked tab', JSON.stringify(await page.getByRole('tab').allInnerTexts().catch(() => [])), JSON.stringify((await page.getByText(/Linked transactions/).allInnerTexts()).slice(0, 2)));
+  await shot('linknew-schedule');
+  console.log('errors', JSON.stringify(errors));
+};

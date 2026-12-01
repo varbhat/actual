@@ -2,7 +2,12 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["react", "typescript", "import", "jsx-a11y", "node", "vitest"],
   // Vendored third-party agent skill scripts; not maintained in this repo
-  "ignorePatterns": ["**/skills/impeccable/**"],
+  "ignorePatterns": [
+    "**/skills/impeccable/**",
+    "packages/web-next/src/routeTree.gen.ts",
+    // Throwaway Playwright step scripts for local web-next checks
+    "packages/web-next/.dev/**"
+  ],
   "jsPlugins": [
     "./packages/eslint-plugin-actual/lib/index.js",
     "eslint-plugin-typescript-paths",
@@ -423,22 +428,6 @@
       }
     },
     {
-      "files": ["packages/desktop-electron/**/*"],
-      "rules": {
-        "react/rules-of-hooks": "off"
-      }
-    },
-    {
-      // Grandfathered pre-existing enums; new enums are disallowed everywhere else.
-      "files": [
-        "packages/component-library/src/tokens.ts",
-        "packages/desktop-client/src/auth/types.ts"
-      ],
-      "rules": {
-        "actual/no-enum": "off"
-      }
-    },
-    {
       "files": ["**/*.test.{js,ts,jsx,tsx}", "packages/docs/**/*"],
       "rules": {
         "actual/no-untranslated-strings": "off",
@@ -470,61 +459,10 @@
         "actual/no-anchor-tag": "off"
       }
     },
-    {
-      "files": ["packages/desktop-client/**/*.{js,ts,jsx,tsx}"],
-      "rules": {
-        "typescript-paths/absolute-parent-import": [
-          "error",
-          { "preferPathOverBaseUrl": true }
-        ],
-        "typescript-paths/absolute-import": ["error", { "enableAlias": false }]
-      }
-    },
-    {
-      "files": [
-        "packages/component-library/src/theme.ts",
-        "packages/component-library/src/themes/**/*"
-      ],
-      "rules": {
-        "eslint/no-restricted-imports": "off"
-      }
-    },
-    {
-      "files": [
-        "packages/component-library/**/*.stories.{ts,tsx}",
-        "packages/component-library/.storybook/**/*"
-      ],
-      "rules": {
-        "actual/no-untranslated-strings": "off",
-        "import/no-default-export": "off",
-        "react/rules-of-hooks": "off"
-      }
-    },
-    {
-      "files": ["packages/component-library/src/icons/*.ts"],
-      "rules": {
-        "actual/no-extraneous-dependencies": "off",
-        "import/no-default-export": "off"
-      }
-    },
-    // TODO: enable these
-    {
-      "files": [
-        "packages/desktop-client/src/components/ManageRules.tsx",
-        "packages/desktop-client/src/components/mobile/budget/ExpenseGroupList.tsx",
-        "packages/desktop-client/src/components/reports/reports/Calendar.tsx",
-        "packages/desktop-client/src/components/table.tsx"
-      ],
-      "rules": {
-        "eslint/no-empty-function": "off"
-      }
-    },
     // TODO: drop these globs as each package becomes strict.
     {
       "files": [
         "packages/api/**/*",
-        "packages/desktop-client/**/*",
-        "packages/desktop-electron/**/*",
         "packages/loot-core/**/*",
         "packages/plugins-service/**/*",
         "packages/sync-server/**/*"
@@ -541,30 +479,6 @@
         "typescript/no-base-to-string": "error",
         "typescript/no-unsafe-unary-minus": "error",
         "typescript/no-unsafe-type-assertion": "error"
-      }
-    },
-    {
-      "files": [
-        "packages/component-library/src/**/*.{ts,tsx}",
-        "packages/desktop-client/src/**/*.{ts,tsx}"
-      ],
-      "rules": {
-        "actual/no-color-literals": "error",
-        "actual/no-raw-color-variables": "error",
-        "actual/theme-token-roles": "error"
-      }
-    },
-    {
-      "files": [
-        "**/*.test.{ts,tsx}",
-        "**/*.stories.{ts,tsx}",
-        "packages/component-library/src/icons/**/*",
-        "packages/component-library/src/themes/**/*"
-      ],
-      "rules": {
-        "actual/no-color-literals": "off",
-        "actual/no-raw-color-variables": "off",
-        "actual/theme-token-roles": "off"
       }
     }
   ]

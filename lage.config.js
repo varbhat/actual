@@ -24,26 +24,6 @@ module.exports = {
       cache: true,
       outputs: BUILD_OUTPUT_GLOBS,
     },
-    // Not cached: the script stages files into public/ and build-stats/ that
-    // fall outside BUILD_OUTPUT_GLOBS, so a cache hit would skip the side
-    // effects.
-    'build:browser': {
-      type: 'npmScript',
-      dependsOn: ['^build'],
-      cache: false,
-    },
-    'build:mobile': {
-      type: 'npmScript',
-      dependsOn: ['^build'],
-      cache: false,
-      weight: CONCURRENCY,
-    },
-    'mobile-client#build': {
-      type: 'npmScript',
-      dependsOn: ['^build', '@actual-app/web#build:mobile'],
-      cache: true,
-      outputs: BUILD_OUTPUT_GLOBS,
-    },
   },
   cacheOptions: {
     cacheStorageConfig: {
